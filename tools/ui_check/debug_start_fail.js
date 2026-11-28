@@ -1,7 +1,7 @@
 // ui_drive debug-start-fail scenario for Simple Firearm Logbook. The fixture
 // blocks every debug log name the app could pick, so turning the debug log
-// switch on fails. The warning must show in the banner and the switch must
-// go back to off.
+// setting on fails. The warning must show in the banner and it must go back
+// to off.
 
 export default async function debugStartFail(helpers) {
   const { evaluate, waitFor, click, check, screenshot, fixture } = helpers;
@@ -9,7 +9,8 @@ export default async function debugStartFail(helpers) {
   await waitFor("typeof api === 'function' && api() && typeof api().set_debug === 'function'", 10000);
   check("the fixture placed the blocking junctions", fixture && fixture.junctions > 0, JSON.stringify(fixture));
 
-  await click(".dbg-toggle .dbg-track");
+  await click("#menu-settings");
+  await click('[data-menu-item="debug"]');
   const failed = "document.getElementById('toast').style.display === 'block'" +
     " && document.getElementById('toast').textContent.includes('could not create')";
   let shown = true;
@@ -18,7 +19,7 @@ export default async function debugStartFail(helpers) {
   check("the could-not-create warning shows in the banner", shown, text);
 
   let off = true;
-  await waitFor("!document.getElementById('dbgToggle').checked", 3000).catch(() => { off = false; });
-  check("the debug switch is back off", off, "switch still on");
+  await waitFor("!STATE.debugOn", 3000).catch(() => { off = false; });
+  check("the debug setting is back off", off, "setting still on");
   await screenshot("start-fail", 0);
 }

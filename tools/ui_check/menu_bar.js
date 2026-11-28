@@ -25,11 +25,13 @@ export default async function menuBar(helpers) {
     const bar = document.getElementById('menuBar');
     const button = document.getElementById('menu-file');
     const menu = document.getElementById('menu-dropdown-file');
+    const settings = document.getElementById('menu-dropdown-settings');
     return {
       bar: bar.getAttribute('role'),
       button: [button.getAttribute('role'), button.getAttribute('aria-haspopup'), button.getAttribute('aria-expanded'), button.tabIndex],
       menu: [menu.getAttribute('role'), menu.getAttribute('aria-labelledby')],
       items: Array.from(menu.children).map(el => el.getAttribute('role') === 'separator' ? '|' : el.dataset.menuItem + ':' + el.getAttribute('role') + ':' + el.textContent),
+      settings: Array.from(settings.children).map(el => el.classList.contains('dd-heading') ? 'heading:' + el.textContent + ':' + el.getAttribute('role') + ':' + el.tabIndex : el.getAttribute('role') === 'separator' ? '|' : el.dataset.menuItem + ':' + el.getAttribute('role') + ':' + el.getAttribute('aria-checked')),
     };
   })()`);
   check("the menu bar has the menubar role", shape.bar === "menubar", JSON.stringify(shape));
@@ -42,6 +44,8 @@ export default async function menuBar(helpers) {
     "import:menuitem:Import from CSV…", "export:menuitem:Export all…", "|", "exit:menuitem:ExitAlt+F4",
   ];
   check("File lists its items in order", JSON.stringify(shape.items) === JSON.stringify(expected), JSON.stringify(shape.items));
+  const settingsExpected = ["heading:Theme:presentation:-1", "theme-dark:menuitemradio:true", "theme-light:menuitemradio:false", "|", "debug:menuitemcheckbox:false", "startup-check:menuitemcheckbox:true"];
+  check("Settings lists its heading and items in order", JSON.stringify(shape.settings) === JSON.stringify(settingsExpected), JSON.stringify(shape.settings));
   const gone = await evaluate("['runBackup()', 'openRestoreModal()', 'openImportModal()', 'openExportFullModal()'].filter(fn => document.querySelector(`.toolbar button[onclick='${fn}']`))");
   check("the four old toolbar buttons are gone", gone.length === 0, JSON.stringify(gone));
   const exitBridge = await evaluate("typeof api().exit_app === 'function'");
@@ -79,6 +83,11 @@ export default async function menuBar(helpers) {
   check("Esc returns focus to File", (await focusedId()) === "menu-file", await focusedId());
   check("closing marks File collapsed", await evaluate("document.getElementById('menu-file').getAttribute('aria-expanded') === 'false'"), "");
 
+  await press("ArrowRight");
+  check("Right from File moves to Settings", (await focusedId()) === "menu-settings", await focusedId());
+  await press("ArrowLeft");
+  check("Left from Settings moves back to File", (await focusedId()) === "menu-file", await focusedId());
+
   await press("ArrowDown");
   check("Down on File opens it", await fileOpen(), "");
   await press("Escape");
@@ -89,7 +98,7 @@ export default async function menuBar(helpers) {
   await press("Enter");
   await press("Tab");
   check("Tab from an item closes the menu", !(await fileOpen()), "");
-  check("Tab from an item moves focus out of the menu bar", (await focusedId()) === "theme-btn", await focusedId());
+  check("Tab from an item moves focus out of the menu bar", await evaluate("!document.getElementById('menuBar').contains(document.activeElement)"), await focusedId());
 
   await sendKey("f", true);
   check("Alt+F opens File with its first item focused", (await fileOpen()) && (await focusedId()) === "backup", await focusedId());
@@ -116,6 +125,9 @@ export default async function menuBar(helpers) {
   check("Enter can't open File over a dialog", !(await fileOpen()), "");
   await sendKey("f", true);
   check("Alt+F can't open File over a dialog", !(await fileOpen()), "");
+  await evaluate("document.getElementById('menu-settings').focus(); true");
+  await press("Enter");
+  check("Settings can't open over a dialog", !(await evaluate("document.getElementById('menu-dropdown-settings').classList.contains('open')")), "");
   await evaluate("closeExportFullModal(); true");
 
   await evaluate("document.getElementById('lightboxScrim').classList.add('open'); true");
@@ -168,11 +180,47 @@ export default async function menuBar(helpers) {
     restoreView.msg.includes("File > Back up logbook"), restoreView.msg);
   await evaluate("closeRestoreModal(); true");
 
-  await click("#theme-btn");
+  await click("#menu-settings");
+  await click('[data-menu-item="theme-light"]');
+  await waitFor("document.body.classList.contains('light') && document.body.classList.contains('theme-light')", 5000);
+  const savedLight = await evaluate("api().get_config()");
+  check("choosing Light saves the theme", savedLight.theme === "light", JSON.stringify(savedLight));
+  await click("#menu-settings");
+  await screenshot("menu-settings-light");
+  await press("Escape");
   await click("#menu-file");
   await screenshot("menu-file-light");
   await press("Escape");
-  await click("#theme-btn");
+  await click("#menu-settings");
+  await click('[data-menu-item="theme-dark"]');
+  await waitFor("!document.body.classList.contains('light') && document.body.classList.contains('theme-dark')", 5000);
+  const savedDark = await evaluate("api().get_config()");
+  check("choosing Dark saves the theme", savedDark.theme === "dark", JSON.stringify(savedDark));
+  check("the old theme button is gone", await evaluate("document.getElementById('theme' + '-btn') === null"), "");
+
+  await evaluate("showDebugWarning('ui check', true); true");
+  await click("#menu-settings");
+  check("a closed-menu debug warning is reflected when Settings opens", await evaluate("document.querySelector('[data-menu-item=\"debug\"]').getAttribute('aria-checked') === 'true'"), "");
+  await press("Escape");
+  await evaluate("showDebugWarning('ui check', false); true");
+  await click("#menu-settings");
+  check("a later debug warning clears the Settings mark", await evaluate("document.querySelector('[data-menu-item=\"debug\"]').getAttribute('aria-checked') === 'false'"), "");
+  await press("Escape");
+
+  await click("#menu-settings");
+  await click('[data-menu-item="startup-check"]');
+  await waitFor("api().get_config().then(cfg => cfg.startup_update_check === false)", 5000);
+  await click("#menu-settings");
+  const startupOff = await evaluate("({checked: document.querySelector('[data-menu-item=\"startup-check\"]').getAttribute('aria-checked')})");
+  const startupOffCfg = await evaluate("api().get_config()");
+  check("startup check saves off", startupOff.checked === "false" && startupOffCfg.startup_update_check === false, JSON.stringify({startupOff, startupOffCfg}));
+  await click('[data-menu-item="startup-check"]');
+  await waitFor("api().get_config().then(cfg => cfg.startup_update_check === true)", 5000);
+  await click("#menu-settings");
+  const startupOnCfg = await evaluate("api().get_config()");
+  check("startup check saves on", await evaluate("document.querySelector('[data-menu-item=\"startup-check\"]').getAttribute('aria-checked') === 'true'") && startupOnCfg.startup_update_check === true, JSON.stringify(startupOnCfg));
+  await press("Escape");
+  check("the enabled startup check ran", await evaluate("STATE.startupCheck === 'ran'"), await evaluate("STATE.startupCheck"));
 
   await click("#menu-file");
   await click('[data-menu-item="backup"]');

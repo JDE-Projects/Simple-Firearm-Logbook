@@ -48,7 +48,7 @@ export default async function focusRing(helpers) {
   for (const theme of ["dark", "light"]) {
     const isLight = await evaluate("document.body.classList.contains('light')");
     if ((theme === "light") !== isLight) {
-      await evaluate("toggleTheme(); true");
+      await evaluate(`selectTheme(${JSON.stringify(theme)}); true`);
       await waitFor(`document.body.classList.contains('light') === ${theme === "light"}`, 5000);
     }
     await press("Tab");
@@ -57,7 +57,6 @@ export default async function focusRing(helpers) {
       ["button", ".toolbar .btn", ".toolbar .btn"],
       ["toggle (on)", "#allFilterToggle", "#allFilterToggle + .sd-track"],
       ["toggle (off)", "#showDisposedToggle", "#showDisposedToggle + .sd-track"],
-      ["debug toggle", "#dbgToggle", "#dbgToggle + .dbg-track"],
     ]) {
       const r = await ring(focusSel, ringSel);
       check(`${theme}: ${name} shows the accent ring`, ok(r), JSON.stringify(r));
