@@ -122,7 +122,8 @@ export default async function smoke(helpers) {
   // h) theme round trip, screenshot of each, confirmed saved through Python.
   for (let i = 0; i < 2; i++) {
     const wasLight = await evaluate("document.body.classList.contains('light')");
-    await click("#theme-btn");
+    await click("#menu-settings");
+    await click(`[data-menu-item="theme-${wasLight ? "dark" : "light"}"]`);
     await waitFor(`document.body.classList.contains('light') === ${!wasLight}`, 5000);
     await screenshot(wasLight ? "theme-dark" : "theme-light");
     const saved = await evaluate("api().get_config()");

@@ -14,6 +14,7 @@ from sfl.db import open_db
 from sfl.paths import app_dir, resource_path
 from sfl.remote_debug import strip_remote_debugging
 from sfl.services import launch_restore, zip_restore_recovery
+from sfl.services import settings as settings_service
 from sfl.storage import Storage, install as install_storage
 
 
@@ -28,6 +29,7 @@ class AppDescription:
     update_owner: str
     update_repo: str
     update_link: str
+    themes: tuple = ("dark", "light")
     api_class: type = Api
     open_database: Callable = open_db
     prepare_database: Callable = startup.prepare_database
@@ -60,6 +62,7 @@ def run(description: AppDescription | None = None) -> None:
     config.APP_VERSION = description.version
     config.GITHUB_OWNER = description.update_owner
     config.GITHUB_REPO = description.update_repo
+    settings_service.set_allowed_themes(description.themes)
 
     # Use the Windows certificate store for TLS instead of the bundled CA list,
     # so antivirus/network filters that inject their own root cert (common on

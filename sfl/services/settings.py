@@ -12,9 +12,32 @@ from sfl.errors import _update_error_reason
 from sfl.prefs import load_prefs, save_prefs
 
 
+_THEME_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def set_allowed_themes(themes) -> tuple:
+    """Validate and store the themes an embedding app makes available."""
+    if isinstance(themes, str):
+        raise ValueError("Themes must be an iterable of theme names.")  # noqa: TRY004 - public API requires ValueError.
+    try:
+        supplied = tuple(themes)
+    except TypeError as error:
+        raise ValueError("Themes must be an iterable of theme names.") from error
+    if any(not isinstance(theme, str) or _THEME_NAME.fullmatch(theme) is None for theme in supplied):
+        raise ValueError("Each theme name must use lowercase letters, numbers, or hyphens.")
+
+    allowed = tuple(dict.fromkeys(("dark", *supplied)))
+    config.THEMES = allowed
+    return allowed
+
+
+def allowed_themes() -> tuple:
+    return config.THEMES
+
+
 def _load_theme(log=None) -> str:
     theme = load_prefs(log).get("theme")
-    return theme if theme in ("dark", "light") else "dark"
+    return theme if theme in allowed_themes() else "dark"
 
 
 def get_theme(log=None):
@@ -22,7 +45,7 @@ def get_theme(log=None):
 
 
 def save_theme(log, theme: str):
-    if theme not in ("dark", "light"):
+    if not isinstance(theme, str) or theme not in allowed_themes():
         return {"ok": False}
     prefs = load_prefs(log)
     prefs["theme"] = theme
@@ -31,6 +54,23 @@ def save_theme(log, theme: str):
         return {"ok": True}
     log("Could not save theme pref")
     return {"ok": False}
+
+
+def _load_startup_check(log=None) -> bool:
+    on = load_prefs(log).get("startup_update_check")
+    return on if type(on) is bool else True
+
+
+def save_startup_check(log, on):
+    if type(on) is not bool:
+        return {"ok": False, "error": "Startup update check must be on or off."}
+    prefs = load_prefs(log)
+    prefs["startup_update_check"] = on
+    if not save_prefs(prefs, log):
+        log("Could not save startup update check setting")
+        return {"ok": False, "error": "Couldn't save the setting."}
+    log(f"Startup update check set to {'on' if on else 'off'}")
+    return {"ok": True, "on": on}
 
 
 def open_url(log, url):

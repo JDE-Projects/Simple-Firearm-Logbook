@@ -1,7 +1,7 @@
 // ui_drive bottom-bar scenario for Simple Firearm Logbook. The fixture opens
 // the window at its minimum size. With an update notice showing, the notice
 // must sit on the window's true center, the bar must stay one row with
-// nothing cut off, and the left side must hold only the debug log switch.
+// nothing cut off, and the left side must be empty.
 
 export default async function bottomBar(helpers) {
   const { evaluate, waitFor, check, fixture } = helpers;
@@ -37,6 +37,5 @@ export default async function bottomBar(helpers) {
   check("all three parts sit inside the bar on one row",
     m.partsTop.every((t) => t >= m.barTop) && m.partsBottom.every((b) => b <= m.barBottom), detail);
   check("the update button is not cut off", m.btnRight <= m.barRight && m.btnH < 40, detail);
-  check("the left side holds only the debug log switch",
-    m.left.length === 1 && m.left[0] === "dbg-toggle", detail);
+  check("the left side is empty", m.left.length === 0, detail);
 }

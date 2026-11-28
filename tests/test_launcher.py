@@ -19,6 +19,7 @@ def test_default_description_matches_current_app_values():
     assert description.update_link == (
         "https://github.com/JDE-Projects/Simple-Firearm-Logbook/blob/main/README.md#updating"
     )
+    assert description.themes == ("dark", "light")
     assert description.api_class is launcher.Api
     assert description.open_database is launcher.open_db
     assert description.prepare_database is launcher.startup.prepare_database
@@ -68,6 +69,7 @@ def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, 
     monkeypatch.setattr(config, "APP_VERSION", config.APP_VERSION)
     monkeypatch.setattr(config, "GITHUB_OWNER", config.GITHUB_OWNER)
     monkeypatch.setattr(config, "GITHUB_REPO", config.GITHUB_REPO)
+    monkeypatch.setattr(config, "THEMES", config.THEMES)
 
     class FakeEvent:
         def __iadd__(self, callback):
@@ -79,6 +81,9 @@ def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, 
         events = type("Events", (), {"shown": FakeEvent(), "loaded": FakeEvent(), "closing": FakeEvent()})()
 
     class FakeApi:
+        def __init__(self):
+            calls["themes_at_api_construction"] = config.THEMES
+
         def set_app_description(self, description):
             calls["description"] = description
 
@@ -121,6 +126,7 @@ def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, 
         update_owner="example-owner",
         update_repo="example-repo",
         update_link="https://example.invalid/update",
+        themes=("light", "ocean"),
         api_class=FakeApi,
         prepare_database=prepare_database,
     )
@@ -168,6 +174,8 @@ def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, 
     assert config.APP_VERSION == "9.8.7"
     assert config.GITHUB_OWNER == "example-owner"
     assert config.GITHUB_REPO == "example-repo"
+    assert config.THEMES == ("dark", "light", "ocean")
+    assert calls["themes_at_api_construction"] == ("dark", "light", "ocean")
 
 
 @pytest.mark.parametrize(

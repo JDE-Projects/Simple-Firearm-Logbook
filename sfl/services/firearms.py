@@ -20,7 +20,13 @@ def _get_firearm_row(conn, firearm_id):
 
 def get_config(log):
     try:
-        return {"ok": True, "version": config.APP_VERSION, "theme": settings_service._load_theme(log)}
+        return {
+            "ok": True,
+            "version": config.APP_VERSION,
+            "theme": settings_service._load_theme(log),
+            "themes": list(settings_service.allowed_themes()),
+            "startup_update_check": settings_service._load_startup_check(log),
+        }
     except Exception as e:
         log(f"get_config failed ({describe_error(e)})")
         return {"ok": False, "error": "Couldn't load the app's configuration."}

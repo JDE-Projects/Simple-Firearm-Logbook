@@ -96,22 +96,13 @@ button svg { pointer-events:none; }
 .dd.open { display:block; }
 .dd-item { width:100%; display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:8px; font:inherit; font-size:13px; color:var(--text); background:transparent; border:0; padding:7px 10px 7px 8px; border-radius:6px; white-space:nowrap; text-align:left; }
 .dd-item:not(:disabled) { cursor:default; }
-.dd-item:not(:disabled):hover, .dd-item:focus-visible { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.dd-item:not(:disabled):hover, .dd-item:focus { background:color-mix(in srgb, var(--accent) 14%, transparent); }
 .dd-item:disabled { color:var(--text-faint); cursor:default; }
 .dd-item:focus-visible { outline-offset:-2px; }
 .dd-item .chk { color:var(--accent); font-size:12px; text-align:center; }
 .dd-item .kbd { font-family:"JetBrains Mono",monospace; font-size:10.5px; color:var(--text-faint); padding-left:18px; }
 .dd-sep { height:1px; background:var(--border); margin:5px 6px; }
-.theme-btn {
-  background:transparent; border:1px solid var(--border-2); border-radius:var(--radius-sm);
-  width:36px; height:36px; display:flex; align-items:center; justify-content:center;
-  cursor:pointer; color:var(--text-dim); transition:.15s; flex:0 0 auto;
-}
-.theme-btn:hover { border-color:var(--accent); color:var(--accent); transform:translateY(-1px); }
-.theme-btn svg { width:18px; height:18px; }
-.icon-moon { display:none; }
-body.light .icon-sun { display:none; }
-body.light .icon-moon { display:block; }
+.dd-heading { padding:5px 10px 3px; font-size:10.5px; font-weight:600; color:var(--text-faint); text-transform:uppercase; letter-spacing:.06em; }
 
 /* ---- buttons ---- */
 button.btn {
@@ -422,13 +413,6 @@ table.import-preview-table tbody tr.row-error { opacity:.65; }
 .bottom-bar .bar-left, .bottom-bar .bar-right { display:flex; align-items:center; gap:10px; }
 .bottom-bar .bar-right { justify-content:flex-end; }
 .bottom-bar .bar-center { display:flex; align-items:center; justify-content:center; min-width:0; }
-.dbg-toggle { display:inline-flex; align-items:center; gap:7px; cursor:pointer; user-select:none; }
-.dbg-toggle input { position:absolute; opacity:0; pointer-events:none; }
-.dbg-track { width:32px; height:17px; border-radius:999px; background:var(--panel-2); border:1px solid var(--border-2); position:relative; transition:all .14s; }
-.dbg-track::after { content:''; position:absolute; top:2px; left:2px; width:11px; height:11px; border-radius:50%; background:var(--text-faint); transition:all .14s; }
-.dbg-toggle input:checked + .dbg-track { background:var(--accent); border-color:var(--accent); }
-.dbg-toggle input:checked + .dbg-track::after { left:16px; background:#042b27; }
-.dbg-label { font-size:11.5px; color:var(--text-dim); }
 #updateNotice { font-size:11.5px; color:var(--text-dim); transition:opacity .5s ease; }
 #updateNotice a { color:var(--accent); text-decoration:none; font-weight:500; }
 #updateNotice a:hover { text-decoration:underline; }
@@ -451,8 +435,7 @@ table.import-preview-table tbody tr.row-error { opacity:.65; }
 :focus-visible,
 input[type="checkbox"]:focus-visible,
 input[type="radio"]:focus-visible,
-.show-disposed-toggle input:focus-visible + .sd-track,
-.dbg-toggle input:focus-visible + .dbg-track { outline:2px solid var(--accent); outline-offset:2px; }
+.show-disposed-toggle input:focus-visible + .sd-track { outline:2px solid var(--accent); outline-offset:2px; }
 .table-wrap:focus-visible { outline:none; }
 </style>
 </head>
@@ -468,15 +451,6 @@ input[type="radio"]:focus-visible,
     <div class="owned-counter" id="ownedCounter"></div>
     <div class="head-right">
       <div class="menus" id="menuBar" role="menubar" aria-label="Application menu"></div>
-      <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">
-        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <circle cx="12" cy="12" r="4"/>
-          <path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>
-        </svg>
-        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
-        </svg>
-      </button>
     </div>
   </header>
 
@@ -1076,13 +1050,7 @@ input[type="radio"]:focus-visible,
   <div class="toast" id="toast"></div>
 
   <div class="bottom-bar">
-    <div class="bar-left">
-      <label class="dbg-toggle" title="Write a timestamped debug log next to the app. It records actions and errors only, never names, addresses, or amounts.">
-        <input type="checkbox" id="dbgToggle" onchange="onDebugToggle(this.checked)" />
-        <span class="dbg-track"></span>
-        <span class="dbg-label">Debug log</span>
-      </label>
-    </div>
+    <div class="bar-left"></div>
     <div class="bar-center">
       <span id="updateNotice"></span>
     </div>
@@ -1109,6 +1077,10 @@ function showToast(msg, info){
 let STATE = {
   version:"1.0.0",
   theme:"dark",
+  allowedThemes:["dark","light"],
+  debugOn:false,
+  startupUpdateCheck:true,
+  startupCheck:"pending",
   updateLink:"https://github.com/JDE-Projects/Simple-Firearm-Logbook/blob/main/README.md#updating",
 };
 let FIREARMS = [];
@@ -1266,18 +1238,24 @@ let pendingRenameAttachmentId = null;
 let pendingLargeAttachmentPaths = null;
 
 /* ---------- theme ---------- */
+const themeDefinitions = [
+  {key:"dark", label:"Dark"},
+  {key:"light", label:"Light"},
+];
 let currentTheme = "dark";
-function applyTheme(theme){
-  currentTheme = theme;
-  document.body.classList.toggle("light", theme === "light");
+function applyTheme(key){
+  Array.from(document.body.classList).filter(className => className.startsWith("theme-")).forEach(className => document.body.classList.remove(className));
+  document.body.classList.add("theme-" + key);
+  document.body.classList.toggle("light", key === "light");
+  currentTheme = key;
+  STATE.theme = key;
 }
-async function toggleTheme(){
+async function selectTheme(key){
+  if (key === currentTheme) return;
   const prev = currentTheme;
-  const next = prev === "light" ? "dark" : "light";
-  applyTheme(next);
-  if (!api()) return;
+  applyTheme(key);
   let r = null;
-  try { r = await api().save_theme(next); } catch (e) { r = null; }
+  try { r = await api().save_theme(key); } catch (e) { r = null; }
   if (!r || !r.ok){
     applyTheme(prev);
     showToast("Could not save the theme setting. The theme was not changed.");
@@ -1531,6 +1509,16 @@ const menuDefinitions = [
       {id:"exit", label:"Exit", hint:"Alt+F4", action:exitApplication},
     ];
   }},
+  {key:"settings", label:"Settings", mnemonic:"S", build(){
+    const themes = themeDefinitions.filter(theme => STATE.allowedThemes.includes(theme.key));
+    return [
+      {heading:"Theme"},
+      ...themes.map(theme => ({id:"theme-" + theme.key, label:theme.label, checked:theme.key === currentTheme, radio:true, action:() => selectTheme(theme.key)})),
+      {separator:true},
+      {id:"debug", label:"Debug log", checked:STATE.debugOn, action:() => setDebug(!STATE.debugOn)},
+      {id:"startup-check", label:"Check for updates at startup", checked:STATE.startupUpdateCheck, action:() => setStartupUpdateCheck(!STATE.startupUpdateCheck)},
+    ];
+  }},
 ];
 
 function menuButton(index){ return $("menu-" + menuDefinitions[index].key); }
@@ -1596,6 +1584,14 @@ async function exitApplication(){
 function populateMenu(definition, menu){
   menu.replaceChildren();
   definition.build().forEach(entry => {
+    if (entry.heading){
+      const heading = document.createElement("div");
+      heading.className = "dd-heading";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = entry.heading;
+      menu.appendChild(heading);
+      return;
+    }
     if (entry.separator){
       const separator = document.createElement("div");
       separator.className = "dd-sep";
@@ -1608,7 +1604,7 @@ function populateMenu(definition, menu){
     item.className = "dd-item";
     item.dataset.menuItem = entry.id;
     item.tabIndex = -1;
-    item.setAttribute("role", entry.checked === undefined ? "menuitem" : "menuitemcheckbox");
+    item.setAttribute("role", entry.checked === undefined ? "menuitem" : entry.radio ? "menuitemradio" : "menuitemcheckbox");
     if (entry.checked !== undefined) item.setAttribute("aria-checked", String(!!entry.checked));
     if (entry.title) item.title = entry.title;
     if (entry.disabled){
@@ -3016,16 +3012,32 @@ async function doRestoreCommit(){
 
 /* ---------- misc bridge helpers ---------- */
 function openUrl(u){ if (api()) api().open_url(u); }
-async function onDebugToggle(on){
+async function setDebug(on){
   if (!api()) return;
-  const r = await api().set_debug(on);
-  // The debug log already put its warning in the banner; keep the switch
-  // truthful so it doesn't look like logging is running.
-  if (on && !(r && r.ok)) $("dbgToggle").checked = false;
+  let r = null;
+  let threw = false;
+  try { r = await api().set_debug(on); } catch (error) { r = null; threw = true; }
+  if (r && r.ok){
+    STATE.debugOn = on;
+    return;
+  }
+  // A failed start already put the debug log's warning in the banner; the
+  // check mark stays off so it never shows logging that isn't running.
+  if (on) STATE.debugOn = false;
+  if (threw) showToast("Couldn't change the debug log setting.");
 }
 function showDebugWarning(msg, on){
   showToast(msg);
-  $("dbgToggle").checked = on;
+  STATE.debugOn = on;
+}
+async function setStartupUpdateCheck(on){
+  let r = null;
+  try { r = await api().save_startup_check(on); } catch (error) { r = null; }
+  if (r && r.ok){
+    STATE.startupUpdateCheck = on;
+  } else {
+    showToast("Couldn't save the setting. Check for updates at startup was not changed.");
+  }
 }
 
 /* ---------- update check ---------- */
@@ -3082,7 +3094,8 @@ async function boot(){
   const cfg = await api().get_config();
   if (!cfg || !cfg.ok) return;
   STATE.version = cfg.version;
-  applyTheme(cfg.theme || "dark");
+  STATE.allowedThemes = Array.isArray(cfg.themes) ? cfg.themes : ["dark","light"];
+  STATE.startupUpdateCheck = cfg.startup_update_check !== false;
   $("verLabel").textContent = "v" + (STATE.version || "1.0.0");
 
   try {
@@ -3129,13 +3142,28 @@ async function boot(){
     reportExtensionError("extension_load_failed", "Couldn't load extension: " + (error && error.message ? error.message : String(error)));
   }
 
+  const savedTheme = themeDefinitions.some(theme => theme.key === cfg.theme) && STATE.allowedThemes.includes(cfg.theme)
+    ? cfg.theme : "dark";
+  applyTheme(savedTheme);
+
   await Promise.all([loadFirearms(), loadAutocomplete()]);
   emitExtensionEvent("started", {});
 
   // quiet startup update check, silent on failure
-  const r = await api().check_update();
-  if (r && r.update){
-    $("updateNotice").innerHTML = buildUpdateNotice(r.version);
+  if (!STATE.startupUpdateCheck){
+    STATE.startupCheck = "skipped";
+    return;
+  }
+  STATE.startupCheck = "running";
+  try {
+    const r = await api().check_update();
+    if (r && r.update){
+      $("updateNotice").innerHTML = buildUpdateNotice(r.version);
+    }
+  } catch (error) {
+    // The startup check is quiet on failure.
+  } finally {
+    STATE.startupCheck = "ran";
   }
 }
 window.addEventListener("pywebviewready", boot);
