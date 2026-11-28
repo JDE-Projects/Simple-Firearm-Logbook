@@ -1,5 +1,5 @@
 """Preferences: a small local JSON file next to the app, not stored in the
-db. Holds the theme choice and saved window geometry.
+db. Holds the theme choice, startup update check setting, and saved window geometry.
 
 Every setting lives in this one file, so callers always read, merge, and
 write through load_prefs / save_prefs. Writes go to a temporary file that is

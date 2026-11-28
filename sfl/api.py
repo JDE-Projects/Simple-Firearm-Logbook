@@ -429,6 +429,9 @@ class Api:
     def save_theme(self, theme: str):
         return settings_service.save_theme(self._log, theme)
 
+    def save_startup_check(self, on):
+        return settings_service.save_startup_check(self._log, on)
+
     # --- misc bridge helpers --------------------------------------------------
     def open_url(self, url: str):
         """Open a link in the system browser, never by navigating the app window."""
