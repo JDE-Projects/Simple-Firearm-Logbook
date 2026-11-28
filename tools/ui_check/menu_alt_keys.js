@@ -18,6 +18,11 @@ export default async function menuAltKeys(helpers) {
   check("the page signalled the Alt+S step", off && off.ok === true, JSON.stringify(off));
   const settingsOpened = await opened("settings", "theme-dark");
   check("a real Alt+S opens Settings with its first item focused", settingsOpened, "");
+  // The item Alt+S lands on must be shaded, even though the browser does not
+  // count Alt+S as keyboard use for its own focus styling.
+  const shading = await evaluate("getComputedStyle(document.activeElement).backgroundColor");
+  check("the first Settings item is shaded after Alt+S",
+    !/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(shading), shading);
   if (settingsOpened) await screenshot("alt-s-settings");
   await evaluate("closeMenus(); true");
 
