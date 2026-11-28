@@ -5,8 +5,8 @@
 // or a busy operation), and that each File item opens what it should.
 //
 // Space and Alt+F are sent as page key events, since the driver's press()
-// has neither key. Whether Qt delivers a real Alt+F to the page stays a hand
-// check. Exit is not clicked (it would end the run); it is covered by pytest
+// has neither key. Real Alt keys passing through Qt are covered by the
+// menu-alt-keys scenario. Exit is not clicked (it would end the run); it is covered by pytest
 // and the bridge check below.
 
 export default async function menuBar(helpers) {

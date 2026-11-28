@@ -127,6 +127,11 @@
       "script": "tools/ui_check/menu_bar.js",
       "fixture": "tools/ui_check/fixture_menu_bar.py",
       "timeout_s": 180
+    },
+    "menu-alt-keys": {
+      "script": "tools/ui_check/menu_alt_keys.js",
+      "fixture": "tools/ui_check/fixture_menu_alt_keys.py",
+      "timeout_s": 120
     }
   }
 }
