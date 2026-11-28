@@ -17,7 +17,8 @@ export default async function csvImport(helpers) {
   check("the logbook starts empty", before === 0, String(before));
 
   // Part A: the normal wizard has no csvImport extension registered.
-  await click("button[onclick='openImportModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="import"]');
   await waitFor(importModalOpen(), 5000);
   await click("#importPickBtn");
   await waitFor("document.getElementById('importMapStep').style.display === ''", 30000);
@@ -67,7 +68,8 @@ export default async function csvImport(helpers) {
     return true;
   })()`);
 
-  await click("button[onclick='openImportModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="import"]');
   await waitFor(importModalOpen(), 5000);
   await click("#importPickBtn");
   await waitFor("document.getElementById('importMapStep').style.display === ''", 30000);

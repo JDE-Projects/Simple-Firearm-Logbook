@@ -24,7 +24,8 @@ export default async function doubleSubmitRestore(helpers) {
     return true;
   })()`);
 
-  await click("button[onclick='openRestoreModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
   await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
   await click("#restorePickBtn");
   await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000);

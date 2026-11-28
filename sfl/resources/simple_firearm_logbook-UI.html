@@ -21,7 +21,7 @@
   --text:#dfe7f2; --text-dim:#8a98b0; --text-faint:#5a6678;
   --accent:#4dd6c1; --accent-2:#2bb6a3; --glow:rgba(77,214,193,0.35);
   --amber:#f0b860; --red:#ff6b7a; --green:#5ce39b; --blue:#6db3ff; --purple:#b48cff;
-  --btn-text:#042b27;
+  --btn-text:#042b27; --menu-shadow:0 14px 34px rgba(0,0,0,.55);
   --radius:14px; --radius-sm:9px;
 }
 /* ---- JDE Light Teal tokens (opt-in via body.light) ---- */
@@ -31,7 +31,7 @@ body.light {
   --text:#16212c; --text-dim:#4f606d; --text-faint:#8593a0;
   --accent:#178577; --accent-2:#0f6b5f; --glow:rgba(23,133,119,0.20);
   --amber:#e0900a; --red:#cf3b50; --green:#1c9560; --blue:#2b6fd0; --purple:#6f48cf;
-  --btn-text:#ffffff;
+  --btn-text:#ffffff; --menu-shadow:0 14px 34px rgba(20,40,50,.18);
 }
 
 * { box-sizing:border-box; }
@@ -87,6 +87,21 @@ button svg { pointer-events:none; }
 .app-header .byline a { color:var(--accent); cursor:pointer; text-decoration:none; }
 .app-header .byline a:hover { text-decoration:underline; }
 .app-header .head-right { display:flex; align-items:center; gap:12px; flex:0 0 auto; justify-self:end; }
+.menus { display:flex; align-items:center; gap:2px; position:relative; }
+.mb-item { font-family:"Sora",sans-serif; font-size:13px; color:var(--text-dim); background:transparent; border:1px solid transparent; border-radius:var(--radius-sm); padding:7px 11px; cursor:default; position:relative; line-height:1.2; }
+.mb-wrap { position:relative; }
+.mb-item:hover, .mb-item.open { background:var(--panel-2); color:var(--text); border-color:var(--border-2); }
+.show-mn .mb-item .mn { text-decoration:underline; text-underline-offset:2px; }
+.dd { position:absolute; top:calc(100% + 6px); right:0; min-width:250px; z-index:40; background:var(--panel); border:1px solid var(--border-2); border-radius:var(--radius-sm); box-shadow:var(--menu-shadow); padding:5px; display:none; text-align:left; }
+.dd.open { display:block; }
+.dd-item { width:100%; display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:8px; font:inherit; font-size:13px; color:var(--text); background:transparent; border:0; padding:7px 10px 7px 8px; border-radius:6px; white-space:nowrap; text-align:left; }
+.dd-item:not(:disabled) { cursor:default; }
+.dd-item:not(:disabled):hover, .dd-item:focus-visible { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.dd-item:disabled { color:var(--text-faint); cursor:default; }
+.dd-item:focus-visible { outline-offset:-2px; }
+.dd-item .chk { color:var(--accent); font-size:12px; text-align:center; }
+.dd-item .kbd { font-family:"JetBrains Mono",monospace; font-size:10.5px; color:var(--text-faint); padding-left:18px; }
+.dd-sep { height:1px; background:var(--border); margin:5px 6px; }
 .theme-btn {
   background:transparent; border:1px solid var(--border-2); border-radius:var(--radius-sm);
   width:36px; height:36px; display:flex; align-items:center; justify-content:center;
@@ -452,6 +467,7 @@ input[type="radio"]:focus-visible,
     </div>
     <div class="owned-counter" id="ownedCounter"></div>
     <div class="head-right">
+      <div class="menus" id="menuBar" role="menubar" aria-label="Application menu"></div>
       <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="12" cy="12" r="4"/>
@@ -506,10 +522,6 @@ input[type="radio"]:focus-visible,
       </div>
       <div class="toolbar-right">
         <div id="toolbarSlot"></div>
-        <button type="button" class="btn" onclick="runBackup()">Backup</button>
-        <button type="button" class="btn" onclick="openRestoreModal()">Restore</button>
-        <button type="button" class="btn" onclick="openImportModal()">Import</button>
-        <button type="button" class="btn" onclick="openExportFullModal()">Export all</button>
         <button type="button" class="btn primary" onclick="openAddFirearmModal()">Add firearm</button>
       </div>
     </div>
@@ -1004,7 +1016,7 @@ input[type="radio"]:focus-visible,
   <div class="modal-scrim" id="restoreModalScrim">
     <div class="modal xwide">
       <h3 id="restoreModalTitle">Restore from backup</h3>
-      <div class="m-msg" id="restoreModalMsg">Choose a backup zip made with the Backup button. This replaces your entire current logbook, so review the preview before confirming.</div>
+      <div class="m-msg" id="restoreModalMsg">Choose a backup zip made with File &gt; Back up logbook. This replaces your entire current logbook, so review the preview before confirming.</div>
       <div class="err" id="restore-err"></div>
 
       <div id="restorePreviewStep" style="display:none;">
@@ -1233,11 +1245,13 @@ function callWithExtensionData(method, args, data){
 // click can't start a second save and Cancel can't close the dialog mid-save.
 // Each button gets back the state it had before, however the save ends.
 async function withDialogButtonsDisabled(scrimId, fn){
-  const buttons = Array.from($(scrimId).querySelectorAll("button"));
-  const before = buttons.map(b => b.disabled);
-  buttons.forEach(b => { b.disabled = true; });
-  try { return await fn(); }
-  finally { buttons.forEach((b, i) => { b.disabled = before[i]; }); }
+  return withPageBusy(async () => {
+    const buttons = Array.from($(scrimId).querySelectorAll("button"));
+    const before = buttons.map(b => b.disabled);
+    buttons.forEach(b => { b.disabled = true; });
+    try { return await fn(); }
+    finally { buttons.forEach((b, i) => { b.disabled = before[i]; }); }
+  });
 }
 let sortCol = "log_number";
 let sortDir = "asc";
@@ -1483,6 +1497,230 @@ async function showListView(){
   await loadFirearms();
   emitExtensionEvent("viewChanged", {view:"list"});
 }
+
+/* ---------- application menus ---------- */
+// Menus in the header, drawn in the app's own theme. Each menu's items are
+// rebuilt from its build() every time it opens, so labels and check marks
+// reflect the current state. Keyboard and roles follow the WAI-ARIA menubar
+// pattern: one top button is in the Tab order at a time, arrows move, Esc
+// closes and returns focus, Tab leaves.
+let pageBusyCount = 0;
+let activeMenu = null;
+let menuFocusIndex = 0;
+
+// No menu opens while a dialog, the photo view, or a busy operation is up.
+function menusBlocked(){
+  return pageBusyCount > 0 || !!document.querySelector(".modal-scrim.open") || $("lightboxScrim").classList.contains("open");
+}
+async function withPageBusy(fn){
+  pageBusyCount += 1;
+  closeMenus();
+  try { return await fn(); }
+  finally { pageBusyCount -= 1; }
+}
+
+const menuDefinitions = [
+  {key:"file", label:"File", mnemonic:"F", build(){
+    return [
+      {id:"backup", label:"Back up logbook…", title:"Save a complete, restorable copy of your logbook", action:runBackup},
+      {id:"restore", label:"Restore from backup…", title:"Replace this logbook with a backup", action:openRestoreFromMenu},
+      {separator:true},
+      {id:"import", label:"Import from CSV…", action:openImportFromMenu},
+      {id:"export", label:"Export all…", title:"A zip with a full report, a CSV, and photos", action:openExportFullModal},
+      {separator:true},
+      {id:"exit", label:"Exit", hint:"Alt+F4", action:exitApplication},
+    ];
+  }},
+];
+
+function menuButton(index){ return $("menu-" + menuDefinitions[index].key); }
+function menuDropdown(index){ return $("menu-dropdown-" + menuDefinitions[index].key); }
+function enabledMenuItems(menu){ return Array.from(menu.querySelectorAll(".dd-item:not(:disabled)")); }
+
+// Moves the one Tab stop in the menu bar to the given top button.
+function setMenuFocus(index){
+  const count = menuDefinitions.length;
+  menuFocusIndex = (index + count) % count;
+  menuDefinitions.forEach((definition, i) => { menuButton(i).tabIndex = i === menuFocusIndex ? 0 : -1; });
+  return menuButton(menuFocusIndex);
+}
+function closeMenus(returnFocus=false){
+  if (activeMenu === null) return;
+  const closed = activeMenu;
+  activeMenu = null;
+  menuButton(closed).classList.remove("open");
+  menuButton(closed).setAttribute("aria-expanded", "false");
+  menuDropdown(closed).classList.remove("open");
+  if (returnFocus) setMenuFocus(closed).focus();
+}
+function focusMenuItem(index){
+  if (activeMenu === null) return;
+  const items = enabledMenuItems(menuDropdown(activeMenu));
+  if (items.length) items[(index + items.length) % items.length].focus();
+}
+function openMenu(index, focusItem=false){
+  if (menusBlocked()) return;
+  const count = menuDefinitions.length;
+  index = (index + count) % count;
+  if (activeMenu !== null && activeMenu !== index) closeMenus();
+  activeMenu = index;
+  const button = setMenuFocus(index);
+  populateMenu(menuDefinitions[index], menuDropdown(index));
+  button.classList.add("open");
+  button.setAttribute("aria-expanded", "true");
+  menuDropdown(index).classList.add("open");
+  if (focusItem) focusMenuItem(0);
+}
+// The menu closes before its item runs.
+function activateMenuItem(item){
+  if (item.disabled) return;
+  const action = item._menuAction;
+  closeMenus();
+  if (action) Promise.resolve(action()).catch(() => showToast("Couldn't complete that menu action."));
+}
+// Restore and import replace or add to the list, so they start from it.
+async function openRestoreFromMenu(){
+  if (currentFirearm) await showListView();
+  openRestoreModal();
+}
+async function openImportFromMenu(){
+  if (currentFirearm) await showListView();
+  openImportModal();
+}
+async function exitApplication(){
+  if (!api()) return;
+  const result = await api().exit_app();
+  if (!result || !result.ok) showToast((result && result.error) || "Couldn't close the application.");
+}
+
+function populateMenu(definition, menu){
+  menu.replaceChildren();
+  definition.build().forEach(entry => {
+    if (entry.separator){
+      const separator = document.createElement("div");
+      separator.className = "dd-sep";
+      separator.setAttribute("role", "separator");
+      menu.appendChild(separator);
+      return;
+    }
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "dd-item";
+    item.dataset.menuItem = entry.id;
+    item.tabIndex = -1;
+    item.setAttribute("role", entry.checked === undefined ? "menuitem" : "menuitemcheckbox");
+    if (entry.checked !== undefined) item.setAttribute("aria-checked", String(!!entry.checked));
+    if (entry.title) item.title = entry.title;
+    if (entry.disabled){
+      item.disabled = true;
+      item.setAttribute("aria-disabled", "true");
+    }
+    item._menuAction = entry.action;
+    const check = document.createElement("span");
+    check.className = "chk";
+    check.textContent = entry.checked ? "✓" : "";
+    const label = document.createElement("span");
+    label.textContent = entry.label;
+    const hint = document.createElement("span");
+    hint.className = "kbd";
+    hint.textContent = entry.hint || "";
+    item.append(check, label, hint);
+    item.addEventListener("click", () => activateMenuItem(item));
+    menu.appendChild(item);
+  });
+}
+function renderMenus(){
+  const bar = $("menuBar");
+  bar.replaceChildren();
+  menuDefinitions.forEach((definition, index) => {
+    // Each button and its dropdown share a wrapper, so the dropdown opens
+    // under its own button.
+    const wrap = document.createElement("div");
+    wrap.className = "mb-wrap";
+    wrap.setAttribute("role", "none");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "menu-" + definition.key;
+    button.className = "mb-item";
+    button.tabIndex = index === 0 ? 0 : -1;
+    button.setAttribute("role", "menuitem");
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "menu-dropdown-" + definition.key);
+    const pos = definition.label.toLowerCase().indexOf(definition.mnemonic.toLowerCase());
+    button.innerHTML = pos === -1 ? esc(definition.label)
+      : esc(definition.label.slice(0, pos)) + `<span class="mn">${esc(definition.label.charAt(pos))}</span>` + esc(definition.label.slice(pos + 1));
+    const menu = document.createElement("div");
+    menu.id = "menu-dropdown-" + definition.key;
+    menu.className = "dd";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-labelledby", button.id);
+    populateMenu(definition, menu);
+    button.addEventListener("click", () => { if (activeMenu === index) closeMenus(); else openMenu(index); });
+    button.addEventListener("mouseenter", () => { if (activeMenu !== null && activeMenu !== index) openMenu(index); });
+    wrap.append(button, menu);
+    bar.appendChild(wrap);
+  });
+}
+
+document.addEventListener("click", e => { if (!$("menuBar").contains(e.target)) closeMenus(); });
+// Registered in the capture phase, so menu keys are handled before the photo
+// view's keys and nothing else sees a key the menu used.
+document.addEventListener("keydown", e => {
+  const plainAlt = !e.ctrlKey && !e.metaKey && !e.getModifierState("AltGraph");
+  if (e.key === "Alt" && plainAlt){ document.body.classList.add("show-mn"); return; }
+  const handled = () => { e.preventDefault(); e.stopPropagation(); };
+  if (e.altKey && plainAlt){
+    const index = menuDefinitions.findIndex(definition => definition.mnemonic.toLowerCase() === e.key.toLowerCase());
+    if (index !== -1 && !menusBlocked()){ handled(); openMenu(index, true); }
+    return;
+  }
+  const target = e.target instanceof Element ? e.target : null;
+  const topButton = target && target.closest(".mb-item");
+  const item = target && target.closest(".dd-item");
+  if (!topButton && !item) return;
+  const step = e.key === "ArrowLeft" ? -1 : 1;
+
+  if (topButton){
+    const index = menuDefinitions.findIndex((definition, i) => menuButton(i) === topButton);
+    if (["Enter", " ", "ArrowDown"].includes(e.key)){
+      handled();
+      openMenu(index, true);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight"){
+      handled();
+      const wasOpen = activeMenu !== null;
+      setMenuFocus(index + step).focus();
+      if (wasOpen) openMenu(index + step);
+    } else if (e.key === "Escape" && activeMenu !== null){
+      handled();
+      closeMenus(true);
+    } else if (e.key === "Tab"){
+      closeMenus();
+    }
+    return;
+  }
+
+  if (e.key === "Tab"){
+    // Hand focus back to the top button before the menu hides, then let the
+    // browser move focus on from there as usual.
+    closeMenus(true);
+    return;
+  }
+  const items = enabledMenuItems(item.closest("[role='menu']"));
+  const at = items.indexOf(item);
+  if (e.key === "ArrowUp" || e.key === "ArrowDown"){ handled(); focusMenuItem(at + (e.key === "ArrowUp" ? -1 : 1)); }
+  else if (e.key === "Home"){ handled(); focusMenuItem(0); }
+  else if (e.key === "End"){ handled(); focusMenuItem(items.length - 1); }
+  else if (e.key === "Enter" || e.key === " "){ handled(); activateMenuItem(item); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight"){ handled(); openMenu(activeMenu + step, true); }
+  else if (e.key === "Escape"){ handled(); closeMenus(true); }
+}, true);
+document.addEventListener("keyup", e => { if (e.key === "Alt") document.body.classList.remove("show-mn"); });
+window.addEventListener("blur", () => document.body.classList.remove("show-mn"));
+// A dialog or the photo view opening while a menu is open closes the menu.
+new MutationObserver(() => { if (activeMenu !== null && menusBlocked()) closeMenus(); })
+  .observe(document.body, {subtree:true, attributes:true, attributeFilter:["class"]});
+renderMenus();
 
 /* ---------- add / edit firearm modal ---------- */
 async function openAddFirearmModal(){
@@ -2371,6 +2609,7 @@ function showBackupResultModal(kind, title, path, statsHtml, note){
   $("backupResultModalScrim").classList.add("open");
 }
 async function runBackup(){
+  return withPageBusy(async () => {
   if (!api()) return;
   const r = await api().create_backup();
   if (!r) return;
@@ -2389,6 +2628,7 @@ async function runBackup(){
     return;
   }
   showBackupResultModal("ok", "Backup complete", r.path, stats, null);
+  });
 }
 
 /* ---------- exports ---------- */
@@ -2648,7 +2888,7 @@ let RESTORE = { staging: null, preview: null, committed: false };
 function openRestoreModal(){
   RESTORE = { staging: null, preview: null, committed: false };
   $("restoreModalTitle").textContent = "Restore from backup";
-  $("restoreModalMsg").textContent = "Choose a backup zip made with the Backup button. This replaces your entire current logbook, so review the preview before confirming.";
+  $("restoreModalMsg").textContent = "Choose a backup zip made with File > Back up logbook. This replaces your entire current logbook, so review the preview before confirming.";
   $("restore-err").textContent = "";
   $("restorePreviewStep").style.display = "none";
   $("restore-done-note").style.display = "none";
