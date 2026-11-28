@@ -1,0 +1,185 @@
+// ui_drive menu-bar scenario for Simple Firearm Logbook. The fixture plants
+// one firearm and fills in the Windows Save dialog for the backup. Checks the
+// header menu bar: its roles, Tab and arrow keys, Esc returning focus, mouse
+// open and close, the blocking rules (no menu over a dialog, the photo view,
+// or a busy operation), and that each File item opens what it should.
+//
+// Space and Alt+F are sent as page key events, since the driver's press()
+// has neither key. Whether Qt delivers a real Alt+F to the page stays a hand
+// check. Exit is not clicked (it would end the run); it is covered by pytest
+// and the bridge check below.
+
+export default async function menuBar(helpers) {
+  const { click, press, evaluate, waitFor, check, screenshot, fixture } = helpers;
+  const fileOpen = () => evaluate("document.getElementById('menu-dropdown-file').classList.contains('open')");
+  const focusedId = () => evaluate("document.activeElement ? (document.activeElement.id || document.activeElement.dataset.menuItem || document.activeElement.tagName) : ''");
+  const sendKey = (key, alt) => evaluate(`(() => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, altKey: ${!!alt}, bubbles: true, cancelable: true})); return true; })()`);
+  const isOpen = id => `document.getElementById('${id}').classList.contains('open')`;
+
+  check("the fixture planted a firearm", fixture && fixture.firearm_ok === true, JSON.stringify(fixture));
+  await waitFor("typeof api === 'function' && api() && typeof api().get_config === 'function'", 10000);
+  await waitFor("document.getElementById('menu-file') !== null", 10000);
+
+  // a) roles and structure.
+  const shape = await evaluate(`(() => {
+    const bar = document.getElementById('menuBar');
+    const button = document.getElementById('menu-file');
+    const menu = document.getElementById('menu-dropdown-file');
+    return {
+      bar: bar.getAttribute('role'),
+      button: [button.getAttribute('role'), button.getAttribute('aria-haspopup'), button.getAttribute('aria-expanded'), button.tabIndex],
+      menu: [menu.getAttribute('role'), menu.getAttribute('aria-labelledby')],
+      items: Array.from(menu.children).map(el => el.getAttribute('role') === 'separator' ? '|' : el.dataset.menuItem + ':' + el.getAttribute('role') + ':' + el.textContent),
+    };
+  })()`);
+  check("the menu bar has the menubar role", shape.bar === "menubar", JSON.stringify(shape));
+  check("File is a closed menu button in the Tab order",
+    JSON.stringify(shape.button) === JSON.stringify(["menuitem", "menu", "false", 0]), JSON.stringify(shape.button));
+  check("the File dropdown is a menu labelled by its button",
+    shape.menu[0] === "menu" && shape.menu[1] === "menu-file", JSON.stringify(shape.menu));
+  const expected = [
+    "backup:menuitem:Back up logbook…", "restore:menuitem:Restore from backup…", "|",
+    "import:menuitem:Import from CSV…", "export:menuitem:Export all…", "|", "exit:menuitem:ExitAlt+F4",
+  ];
+  check("File lists its items in order", JSON.stringify(shape.items) === JSON.stringify(expected), JSON.stringify(shape.items));
+  const gone = await evaluate("['runBackup()', 'openRestoreModal()', 'openImportModal()', 'openExportFullModal()'].filter(fn => document.querySelector(`.toolbar button[onclick='${fn}']`))");
+  check("the four old toolbar buttons are gone", gone.length === 0, JSON.stringify(gone));
+  const exitBridge = await evaluate("typeof api().exit_app === 'function'");
+  check("the Exit bridge is exposed to the page", exitBridge, String(exitBridge));
+
+  // b) Tab reaches the menu bar.
+  await evaluate("document.activeElement && document.activeElement.blur(); true");
+  let reached = false;
+  for (let i = 0; i < 6 && !reached; i++) {
+    await press("Tab");
+    reached = (await focusedId()) === "menu-file";
+  }
+  check("Tab reaches the File menu", reached, await focusedId());
+
+  // c) keyboard inside the menu.
+  await press("Enter");
+  check("Enter opens File", await fileOpen(), "");
+  check("opening marks File expanded", await evaluate("document.getElementById('menu-file').getAttribute('aria-expanded') === 'true'"), "");
+  check("Enter focuses the first item", (await focusedId()) === "backup", await focusedId());
+  await screenshot("menu-file-dark");
+  await press("ArrowDown");
+  check("Down moves to the next item", (await focusedId()) === "restore", await focusedId());
+  await press("ArrowDown");
+  check("Down skips the separator", (await focusedId()) === "import", await focusedId());
+  await press("End");
+  check("End moves to the last item", (await focusedId()) === "exit", await focusedId());
+  await press("ArrowDown");
+  check("Down wraps from the last item to the first", (await focusedId()) === "backup", await focusedId());
+  await press("ArrowUp");
+  check("Up wraps from the first item to the last", (await focusedId()) === "exit", await focusedId());
+  await press("Home");
+  check("Home moves to the first item", (await focusedId()) === "backup", await focusedId());
+  await press("Escape");
+  check("Esc closes File", !(await fileOpen()), "");
+  check("Esc returns focus to File", (await focusedId()) === "menu-file", await focusedId());
+  check("closing marks File collapsed", await evaluate("document.getElementById('menu-file').getAttribute('aria-expanded') === 'false'"), "");
+
+  await press("ArrowDown");
+  check("Down on File opens it", await fileOpen(), "");
+  await press("Escape");
+  await sendKey(" ");
+  check("Space on File opens it", await fileOpen(), "");
+  await press("Escape");
+
+  await press("Enter");
+  await press("Tab");
+  check("Tab from an item closes the menu", !(await fileOpen()), "");
+  check("Tab from an item moves focus out of the menu bar", (await focusedId()) === "theme-btn", await focusedId());
+
+  await sendKey("f", true);
+  check("Alt+F opens File with its first item focused", (await fileOpen()) && (await focusedId()) === "backup", await focusedId());
+  await press("Escape");
+
+  // d) mouse.
+  await click("#menu-file");
+  check("clicking File opens it", await fileOpen(), "");
+  await click("#menu-file");
+  check("clicking File again closes it", !(await fileOpen()), "");
+  await click("#menu-file");
+  await click("#searchInput");
+  check("clicking elsewhere closes File", !(await fileOpen()), "");
+  await click("#menu-file");
+  await press("Escape");
+  check("Esc closes a menu opened by mouse", !(await fileOpen()), "");
+  check("Esc returns focus to File after a mouse open", (await focusedId()) === "menu-file", await focusedId());
+
+  // e) blocking rules.
+  await evaluate("openExportFullModal(); true");
+  await waitFor(isOpen("exportFullModalScrim"), 5000);
+  await evaluate("document.getElementById('menu-file').focus(); true");
+  await press("Enter");
+  check("Enter can't open File over a dialog", !(await fileOpen()), "");
+  await sendKey("f", true);
+  check("Alt+F can't open File over a dialog", !(await fileOpen()), "");
+  await evaluate("closeExportFullModal(); true");
+
+  await evaluate("document.getElementById('lightboxScrim').classList.add('open'); true");
+  await evaluate("document.getElementById('menu-file').focus(); true");
+  await press("Enter");
+  check("File can't open over the photo view", !(await fileOpen()), "");
+  await evaluate("document.getElementById('lightboxScrim').classList.remove('open'); true");
+
+  await evaluate("window.menuBusyDone = false; withPageBusy(() => new Promise(r => setTimeout(r, 1500))).then(() => { window.menuBusyDone = true; }); true");
+  await evaluate("document.getElementById('menu-file').focus(); true");
+  await press("Enter");
+  check("File can't open while an operation is busy", !(await fileOpen()), "");
+  await waitFor("window.menuBusyDone === true", 5000);
+  await press("Enter");
+  check("File opens again once the operation ends", await fileOpen(), "");
+  await press("Escape");
+
+  await click("#menu-file");
+  await evaluate("openExportFullModal(); true");
+  const closedByDialog = await waitFor("!document.getElementById('menu-dropdown-file').classList.contains('open')", 3000)
+    .then(() => true, () => false);
+  check("a dialog opening closes an open menu", closedByDialog, "");
+  await evaluate("closeExportFullModal(); true");
+
+  // f) each File item opens what it should.
+  await click("#menu-file");
+  await click('[data-menu-item="export"]');
+  check("Export all opens its dialog", await waitFor(isOpen("exportFullModalScrim"), 5000).then(() => true, () => false), "");
+  check("the menu closes before the item runs", !(await fileOpen()), "");
+  await evaluate("closeExportFullModal(); true");
+
+  await evaluate("document.getElementById('menu-file').focus(); true");
+  await press("Enter");
+  await press("ArrowDown");
+  await press("ArrowDown");
+  await press("Enter");
+  check("Import from CSV opens its dialog by keyboard", await waitFor(isOpen("importModalScrim"), 5000).then(() => true, () => false), "");
+  await evaluate("closeImportModal(); true");
+
+  const firearmId = await evaluate("api().list_firearms().then(r => r.firearms[0].id)");
+  await evaluate(`openDetail(${JSON.stringify(firearmId)}).then(() => true)`);
+  await waitFor("document.getElementById('detailWrap').style.display === 'flex'", 5000);
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
+  await waitFor(isOpen("restoreModalScrim"), 5000);
+  const restoreView = await evaluate("({list: document.getElementById('listWrap').style.display, detail: document.getElementById('detailWrap').style.display, msg: document.getElementById('restoreModalMsg').textContent})");
+  check("Restore from a firearm's page goes to the list first",
+    restoreView.list === "flex" && restoreView.detail === "none", JSON.stringify(restoreView));
+  check("the restore dialog names the File menu item",
+    restoreView.msg.includes("File > Back up logbook"), restoreView.msg);
+  await evaluate("closeRestoreModal(); true");
+
+  await click("#theme-btn");
+  await click("#menu-file");
+  await screenshot("menu-file-light");
+  await press("Escape");
+  await click("#theme-btn");
+
+  await click("#menu-file");
+  await click('[data-menu-item="backup"]');
+  const backedUp = await waitFor(isOpen("backupResultModalScrim"), 45000).then(() => true, () => false);
+  const result = await evaluate("({title: document.getElementById('backupResultTitle').textContent, path: document.getElementById('backupResultPath').textContent})");
+  check("Back up logbook saves a backup through the Save dialog",
+    backedUp && result.title === "Backup complete" && result.path.replace(/\//g, "\\").toLowerCase() === fixture.backup_path.toLowerCase(), JSON.stringify(result));
+  await screenshot("menu-backup-done");
+  if (backedUp) await evaluate("closeBackupResultModal(); true");
+}

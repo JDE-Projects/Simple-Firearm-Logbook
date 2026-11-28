@@ -146,7 +146,8 @@ export default async function doubleSubmit(helpers) {
 
   // g) CSV import
   await evaluate("slowHook('csvImport')");
-  await click("button[onclick='openImportModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="import"]');
   await waitFor(isOpen("importModalScrim"), 5000);
   await click("#importPickBtn");
   await waitFor("document.getElementById('importMapStep').style.display === ''", 30000);

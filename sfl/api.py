@@ -10,6 +10,7 @@ import threading
 from sfl import config, db, paths, platform_win
 from sfl.debug_log import DebugLog, describe_error
 from sfl.services import attachments as attachments_service
+from sfl.services import app_window as app_window_service
 from sfl.services import backup as backup_service
 from sfl.services import export as export_service
 from sfl.services import extension as extension_service
@@ -53,6 +54,9 @@ class Api:
     def set_window(self, w):
         with self._debug_warning_lock:
             self._window = w
+
+    def exit_app(self):
+        return app_window_service.request_close(self._window, self._log)
 
     def flush_debug_warnings(self):
         with self._debug_warning_lock:

@@ -11,7 +11,8 @@ export default async function restoreClose(helpers) {
   await waitFor("typeof api === 'function' && api() && typeof api().list_firearms === 'function'", 10000);
   check("the fixture wrote the backup", fixture.backup_ok === true, JSON.stringify(fixture));
 
-  await click("button[onclick='openRestoreModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
   await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
   await click("#restorePickBtn");
   const previewShown = await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000)

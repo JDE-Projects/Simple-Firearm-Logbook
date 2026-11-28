@@ -21,7 +21,8 @@ export default async function restore(helpers) {
     before.length === 2 && before.includes("Glock 19"), JSON.stringify(before));
 
   // a) pick the backup through the real Open dialog.
-  await click("button[onclick='openRestoreModal()']");
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
   await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
   await click("#restorePickBtn");
   const previewShown = await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000)
