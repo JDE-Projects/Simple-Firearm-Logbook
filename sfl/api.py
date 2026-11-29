@@ -45,7 +45,10 @@ def _about_links(links, log):
         except (TypeError, ValueError):
             log("About link skipped: not a label and address pair")
             continue
-        parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        try:
+            parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        except ValueError:
+            parts = None
         if not isinstance(label, str) or not label.strip() or parts is None or parts.scheme != "https" or not parts.netloc:
             log("About link skipped: needs a label and an https address")
             continue

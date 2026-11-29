@@ -124,11 +124,12 @@ def test_api_get_app_info_skips_unsafe_about_links():
         ("", "https://example.invalid/blank-label"),
         ("No host", "https:///path"),
         ("Not a pair",),
+        ("Malformed", "https://["),
         ("Good", "https://example.invalid/good"),
     )))
 
     assert api.get_app_info()["about_links"] == [{"label": "Good", "url": "https://example.invalid/good"}]
-    assert len(messages) == 5
+    assert len(messages) == 6
     assert all(message.startswith("About link skipped") for message in messages)
 
 
