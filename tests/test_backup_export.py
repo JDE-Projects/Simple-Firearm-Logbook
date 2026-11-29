@@ -23,7 +23,7 @@ import zipfile
 import pytest
 
 import simple_firearm_logbook as app
-from sfl import config, paths, storage
+from sfl import paths, storage
 from sfl.services import backup, export
 from sfl.services.backup import _write_backup_zip
 
