@@ -11,7 +11,9 @@ blocked), a full restore_commit round trip replacing one logbook with
 another, and a rollback when the swap fails partway through.
 """
 
+import contextlib
 import json
+import errno
 import os
 import sqlite3
 import zipfile
@@ -20,7 +22,7 @@ import pytest
 
 import sfl.services.restore as restore_mod
 import simple_firearm_logbook as app
-from sfl import config, paths, platform_win
+from sfl import config, paths, platform_win, storage
 from sfl.services.backup import _write_backup_zip
 from sfl.services import zip_restore_recovery
 from sfl.services.restore import inspect_backup, restore_commit
@@ -119,6 +121,99 @@ def test_clean_backup_inspects_ok_not_blocked(tmp_path, monkeypatch):
     assert preview["counts"] == {"firearms": 1, "photos": 1, "attachments": 1}
     assert preview["app_version"] == app.APP_VERSION
     assert preview["created_at"]
+
+
+def test_restore_streams_without_whole_file_writes(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    dest_zip = tmp_path / "backup.zip"
+    _, doc_filename = _build_backup(tmp_path, monkeypatch, source_dir, dest_zip)
+    document = b"streamed" * (512 * 1024)
+    conn = app.open_db(str(source_dir / config.DB_FILENAME))
+    try:
+        (source_dir / doc_filename).write_bytes(document)
+        assert _write_backup_zip(conn, str(dest_zip), lambda _: None)["ok"]
+    finally:
+        conn.close()
+    monkeypatch.setattr(storage.Storage, "write_bytes", lambda *args: (_ for _ in ()).throw(AssertionError()))
+    staging = tmp_path / "staging"
+    preview = inspect_backup(str(dest_zip), str(staging), lambda _: None)
+    assert preview["ok"] and preview["integrity_ok"], preview
+    assert (staging / doc_filename).read_bytes() == document
+
+
+def test_restore_refuses_backup_larger_than_free_space(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    archive = tmp_path / "backup.zip"
+    _build_backup(tmp_path, monkeypatch, source_dir, archive)
+    monkeypatch.setattr(restore_mod.shutil, "disk_usage", lambda path: type("Usage", (), {"free": 1})())
+    staging = tmp_path / "staging"
+    preview = inspect_backup(str(archive), str(staging), lambda _: None)
+    assert preview == {"ok": False, "error": restore_mod.DISK_SPACE_ERROR}
+    assert not list(staging.iterdir())
+
+
+def test_restore_refuses_too_many_members_before_reading_the_zip(tmp_path, monkeypatch):
+    archive = tmp_path / "backup.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("one", b"1")
+        zipped.writestr("two", b"2")
+    monkeypatch.setattr(restore_mod, "MAX_BACKUP_MEMBERS", 1)
+    monkeypatch.setattr(restore_mod.zipfile, "ZipFile", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError()))
+    staging = tmp_path / "staging"
+    preview = inspect_backup(str(archive), str(staging), lambda _: None)
+    assert preview == {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+    assert not staging.exists()
+
+
+def test_restore_refuses_oversized_manifest(tmp_path, monkeypatch):
+    archive = tmp_path / "backup.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("manifest.json", b"{}")
+    monkeypatch.setattr(restore_mod, "MAX_MANIFEST_BYTES", 1)
+    staging = tmp_path / "staging"
+    preview = inspect_backup(str(archive), str(staging), lambda _: None)
+    assert preview == {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+    assert not staging.exists()
+
+
+def test_restore_disk_full_during_extraction_reports_space(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    archive = tmp_path / "backup.zip"
+    _build_backup(tmp_path, monkeypatch, source_dir, archive)
+
+    class FullDiskStorage(storage.PlainFileStorage):
+        def stored_writer(self, full_path):
+            @contextlib.contextmanager
+            def fail():
+                raise OSError(errno.ENOSPC, "disk full")
+                yield
+            return fail()
+
+    storage.install(FullDiskStorage())
+    try:
+        preview = inspect_backup(str(archive), str(tmp_path / "staging"), lambda _: None)
+        assert preview == {"ok": False, "error": restore_mod.DISK_SPACE_ERROR}
+    finally:
+        storage.install(None)
+
+
+def test_restore_tampered_document_still_flagged_with_streaming(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    archive = tmp_path / "backup.zip"
+    _, doc_filename = _build_backup(tmp_path, monkeypatch, source_dir, archive)
+
+    def tamper(entries):
+        entries[doc_filename] = b"tampered-document"
+
+    _rewrite_zip(archive, tamper)
+    staging = tmp_path / "staging"
+    preview = inspect_backup(str(archive), str(staging), lambda _: None)
+    assert preview["ok"] and preview["integrity_warnings"], preview
+    assert not (staging / doc_filename).exists()
 
 
 def test_newer_schema_version_blocks(tmp_path, monkeypatch):

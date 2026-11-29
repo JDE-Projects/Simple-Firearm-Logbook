@@ -1,7 +1,9 @@
 """Tests for the storage object supplied by an embedding app."""
 import base64
 import io
+import os
 import sqlite3
+import tempfile
 import zipfile
 
 import pytest
@@ -113,6 +115,88 @@ def test_default_storage_methods(tmp_path, monkeypatch):
     conn.close()
     default.remove(target)
     assert not target.exists()
+
+
+def test_plain_writer_publishes_only_on_success(tmp_path):
+    stored = storage.PlainFileStorage()
+    target = tmp_path / "stored.bin"
+    target.write_bytes(b"original")
+
+    with pytest.raises(RuntimeError):
+        with stored.stored_writer(target) as writer:
+            writer.write(b"failed")
+            raise RuntimeError("stop")
+    assert target.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [target]
+
+    with stored.stored_writer(target) as writer:
+        writer.write(b"replaced")
+    assert target.read_bytes() == b"replaced"
+
+
+def test_plain_snapshot_reader_removes_its_temp_file(monkeypatch):
+    stored = storage.PlainFileStorage()
+    created = []
+    original_mkstemp = tempfile.mkstemp
+
+    def recording_mkstemp(*args, **kwargs):
+        fd, path = original_mkstemp(*args, **kwargs)
+        created.append(path)
+        return fd, path
+
+    monkeypatch.setattr(storage.tempfile, "mkstemp", recording_mkstemp)
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE item (value TEXT)")
+    try:
+        with stored.db_snapshot_reader(conn) as reader:
+            assert reader.read(16) == b"SQLite format 3\x00"
+        assert all(not os.path.exists(path) for path in created)
+
+        with pytest.raises(RuntimeError):
+            with stored.db_snapshot_reader(conn):
+                raise RuntimeError("stop")
+        assert all(not os.path.exists(path) for path in created)
+    finally:
+        conn.close()
+
+
+def test_base_storage_streaming_falls_back_to_whole_file_methods(monkeypatch):
+    class TransformingStorage(storage.Storage):
+        def __init__(self):
+            self.calls = []
+
+        def read_bytes(self, full_path):
+            self.calls.append("read_bytes")
+            return b"stored"[::-1]
+
+        def write_bytes(self, full_path, data):
+            self.calls.append(("write_bytes", full_path, data))
+
+        def snapshot_db_bytes(self, conn):
+            self.calls.append("snapshot_db_bytes")
+            return b"snapshot"[::-1]
+
+    stored = TransformingStorage()
+    with stored.open_stored_reader("file") as reader:
+        assert reader.read() == b"derots"
+    with stored.stored_writer("file") as writer:
+        writer.write(b"written")
+    assert ("write_bytes", "file", b"written") in stored.calls
+    calls_before_failure = list(stored.calls)
+    with pytest.raises(RuntimeError):
+        with stored.stored_writer("file") as writer:
+            writer.write(b"discarded")
+            raise RuntimeError("stop")
+    assert stored.calls == calls_before_failure
+    monkeypatch.setattr(storage.tempfile, "mkstemp", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError()))
+    with stored.db_snapshot_reader(None) as reader:
+        assert reader.read() == b"tohspans"
+    assert {"read_bytes", "snapshot_db_bytes"} <= set(stored.calls)
+
+
+def test_current_defaults_to_plain_file_storage():
+    storage.install(None)
+    assert isinstance(storage.current(), storage.PlainFileStorage)
 
 
 def test_storage_routes_photo_document_and_firearm_files(tmp_path, monkeypatch):

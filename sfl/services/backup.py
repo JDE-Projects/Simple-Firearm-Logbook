@@ -13,7 +13,7 @@ import webview
 from sfl import config, paths
 from sfl import storage
 from sfl.debug_log import describe_error
-from sfl.utils import sha256_hex
+from sfl.utils import copy_stream
 
 
 def create_backup(conn, window, log):
@@ -51,15 +51,10 @@ def _write_backup_zip(conn, dest_path, log):
         photo_rows = conn.execute("SELECT filename FROM photos").fetchall()
         attachment_rows = conn.execute("SELECT filename FROM attachments").fetchall()
 
-        db_bytes = storage.current().snapshot_db_bytes(conn)
-
         inventory = []
         missing = []
 
         db_arcname = config.DB_FILENAME
-        db_sha256 = sha256_hex(db_bytes)
-        inventory.append({"path": db_arcname, "size": len(db_bytes), "sha256": db_sha256})
-
         files_to_include = []
         for row in photo_rows:
             files_to_include.append((row["filename"], paths._safe_photo_path(row["filename"])))
@@ -68,19 +63,23 @@ def _write_backup_zip(conn, dest_path, log):
 
         with storage.current().open_backup_writer(dest_path) as writer, \
                 zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(db_arcname, db_bytes)
+            with storage.current().db_snapshot_reader(conn) as source, \
+                    zf.open(db_arcname, "w", force_zip64=True) as destination:
+                size, digest = copy_stream(source, destination)
+            inventory.append({"path": db_arcname, "size": size, "sha256": digest})
             for stored_filename, full in files_to_include:
                 if not full or not os.path.isfile(full):
                     missing.append(stored_filename)
                     log("Backup: referenced file missing on disk")
                     continue
                 arcname = stored_filename.replace("\\", "/")
-                file_bytes = storage.current().read_bytes(full)
-                zf.writestr(arcname, file_bytes)
+                with storage.current().open_stored_reader(full) as source, \
+                        zf.open(arcname, "w", force_zip64=True) as destination:
+                    size, digest = copy_stream(source, destination)
                 inventory.append({
                     "path": arcname,
-                    "size": len(file_bytes),
-                    "sha256": sha256_hex(file_bytes),
+                    "size": size,
+                    "sha256": digest,
                 })
 
             counts = {

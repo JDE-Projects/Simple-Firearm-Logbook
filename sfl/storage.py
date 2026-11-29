@@ -1,4 +1,6 @@
 """Replaceable persistence operations for an embedding app."""
+import contextlib
+import io
 import os
 import shutil
 import sqlite3
@@ -75,6 +77,76 @@ class Storage:
         """Return a readable, seekable binary stream for a backup archive."""
         return open(path, "rb")
 
+    def open_stored_reader(self, full_path):
+        """Return a readable stream for stored content.
+
+        Embedding storage implementations that transform complete files keep
+        their existing read_bytes behavior through this fallback.
+        """
+        return io.BytesIO(self.read_bytes(full_path))
+
+    @contextlib.contextmanager
+    def stored_writer(self, full_path):
+        """Yield a writable stream whose content replaces full_path only when
+        the with block ends without an error. This fallback collects the
+        content in memory and hands it to write_bytes, so an embedding
+        storage that transforms complete files keeps that behavior."""
+        buffer = io.BytesIO()
+        yield buffer
+        self.write_bytes(full_path, buffer.getvalue())
+
+    @contextlib.contextmanager
+    def db_snapshot_reader(self, conn):
+        """Yield a readable, consistent snapshot of the live database. This
+        fallback holds snapshot_db_bytes in memory and never writes it to a
+        file, so an embedding storage's plain database bytes stay off disk."""
+        yield io.BytesIO(self.snapshot_db_bytes(conn))
+
+
+class PlainFileStorage(Storage):
+    """Plain-file storage, the default when an embedding app does not supply
+    its own: stored files and database snapshots are copied in pieces."""
+
+    def open_stored_reader(self, full_path):
+        """Return the stored file opened for reading."""
+        return open(full_path, "rb")
+
+    @contextlib.contextmanager
+    def stored_writer(self, full_path):
+        """Write to a temporary file beside full_path and move it into place
+        only when the with block ends without an error; on any failure the
+        temporary file is removed and full_path is left untouched."""
+        folder = os.path.dirname(full_path) or "."
+        fd, temporary_path = tempfile.mkstemp(dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                yield file
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary_path, full_path)
+        except BaseException:
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+            raise
+
+    @contextlib.contextmanager
+    def db_snapshot_reader(self, conn):
+        """Yield a SQLite backup copy of conn from a temporary file, removed
+        when the with block ends."""
+        fd, path = tempfile.mkstemp(suffix=".db", dir=tempfile.gettempdir())
+        os.close(fd)
+        try:
+            target = sqlite3.connect(path)
+            try:
+                conn.backup(target)
+            finally:
+                target.close()
+            with open(path, "rb") as file:
+                yield file
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
 
 _installed = None
 
@@ -89,5 +161,5 @@ def current():
     """Return the installed storage object, or the default plain-file storage."""
     global _installed
     if _installed is None:
-        _installed = Storage()
+        _installed = PlainFileStorage()
     return _installed
