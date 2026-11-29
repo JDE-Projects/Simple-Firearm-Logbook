@@ -1179,7 +1179,10 @@ window.SFL = {
     if (typeof definition.label !== "string" || !definition.label.trim()) throw new Error("A theme needs a non-empty label.");
     themeDefinitions.push({key:definition.key, label:definition.label});
   },
-  refreshList(){ renderTable(); },
+  refreshList(){
+    renderTable();
+    if (currentFirearm && $("detailWrap").style.display !== "none") updateDetailStepButtons();
+  },
   addFilter(filter){
     if (!filter || typeof filter.key !== "string" || !filter.key || typeof filter.label !== "string" || typeof filter.match !== "function") throw new Error("A filter needs a key, label, and match function.");
     if (extensionFilters.some(existing => existing.key === filter.key)) throw new Error('An extension filter with key "' + filter.key + '" is already registered.');
