@@ -369,10 +369,10 @@ class Api:
                     paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
                 )
                 if self._window is not None:
-                    try:
-                        self._window.destroy()
-                    except Exception as error:
-                        self._log(f"restore_commit: couldn't close window after recovery-required result ({describe_error(error)})")
+                    app_window_service.request_close(
+                        self._window, self._log,
+                        "restore_commit: couldn't close window after recovery-required result",
+                    )
                 return result
             db_path = os.path.join(paths.app_dir(), config.DB_FILENAME)
             try:

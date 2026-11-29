@@ -276,7 +276,50 @@ def test_api_recovery_required_skips_reopen_and_survives_missing_or_broken_windo
 
     api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
     api._window = BrokenWindow()
+    messages = []
+    api._log = messages.append
     assert api.restore_commit()["recovery_required"] is True
+    assert any(message.startswith("restore_commit: couldn't close window after recovery-required result")
+               and "closed already" not in message for message in messages)
+
+
+def test_api_recovery_required_closes_window_only_after_the_page_call_ends(tmp_path, monkeypatch):
+    import threading
+
+    class FakeWindow:
+        def __init__(self):
+            self.destroyed = threading.Event()
+            self.destroy_calls = 0
+
+        def destroy(self):
+            self.destroy_calls += 1
+            self.destroyed.set()
+
+    api = app.Api()
+    api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
+    window = FakeWindow()
+    api._window = window
+    monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log: {"ok": False, "recovery_required": True})
+    monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: None)
+    monkeypatch.setattr(restore_mod, "discard_staging", lambda *args: None)
+    seen = {}
+
+    def page_call():
+        # pywebview runs each page call on its own thread, then hands the
+        # result back to the page on that same thread. The window must stay
+        # open until that hand-back is over.
+        seen["result"] = api.restore_commit()
+        seen["destroyed_during_hand_back"] = window.destroyed.wait(0.3)
+
+    thread = threading.Thread(target=page_call)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert seen["result"]["recovery_required"] is True
+    assert seen["destroyed_during_hand_back"] is False
+    assert window.destroyed.wait(5)
+    assert window.destroy_calls == 1
 
 
 def test_restore_commit_returns_success_when_swapped_cleanup_is_pending(tmp_path, monkeypatch):
