@@ -5,7 +5,7 @@ on:
     tags: ['v*']
 jobs:
   release:
-    uses: JDE-Projects/Build-Tools/.github/workflows/release.yml@879390eb848d0cea48fe41c2959fd6e5d027a8a5 # Build-Tools main (CI checks: ruff, import, pytest, runtime lock check, license notices check; draft-then-publish)
+    uses: JDE-Projects/Build-Tools/.github/workflows/release.yml@acc705675506abbcebfba4f465237266a5b135c7 # Build-Tools main (CI checks: ruff, import, pytest, runtime lock check, license notices check; draft-then-publish)
     permissions:
       id-token: write
       attestations: write

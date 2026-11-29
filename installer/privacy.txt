@@ -1,0 +1,6 @@
+Other than the job you ask of it, this app's only network call is a check
+to GitHub for a newer release, which sends only a version request. It runs
+at startup while Settings > Check for updates at startup is on (the
+default; turn it off and the app makes no network call on its own), and
+whenever you choose Help > Check for updates. It collects and sends no
+personal data, usage data, or analytics.
