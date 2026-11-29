@@ -92,7 +92,44 @@ def test_api_get_app_info_returns_description_values():
         "ok": True,
         "product_name": "Embedding Logbook",
         "update_link": "https://example.invalid/update",
+        "about_links": [
+            {"label": "Website", "url": "https://jde-projects.com"},
+            {"label": "GitHub", "url": "https://github.com/JDE-Projects/Simple-Firearm-Logbook"},
+            {"label": "Buy me a coffee", "url": "https://ko-fi.com/jdeprojects"},
+        ],
     }
+
+
+def test_api_get_app_info_uses_embedding_app_about_links():
+    api = Api()
+    api.set_app_description(_description(about_links=(("Support", "https://example.invalid/help"),)))
+
+    assert api.get_app_info()["about_links"] == [{"label": "Support", "url": "https://example.invalid/help"}]
+
+
+def test_api_get_app_info_allows_no_about_links():
+    api = Api()
+    api.set_app_description(_description(about_links=()))
+
+    assert api.get_app_info()["about_links"] == []
+
+
+def test_api_get_app_info_skips_unsafe_about_links():
+    api = Api()
+    messages = []
+    api._log = messages.append
+    api.set_app_description(_description(about_links=(
+        ("Plain", "http://example.invalid"),
+        ("Script", "javascript:alert(1)"),
+        ("", "https://example.invalid/blank-label"),
+        ("No host", "https:///path"),
+        ("Not a pair",),
+        ("Good", "https://example.invalid/good"),
+    )))
+
+    assert api.get_app_info()["about_links"] == [{"label": "Good", "url": "https://example.invalid/good"}]
+    assert len(messages) == 5
+    assert all(message.startswith("About link skipped") for message in messages)
 
 
 def test_api_get_extension_returns_empty_result_without_description():
