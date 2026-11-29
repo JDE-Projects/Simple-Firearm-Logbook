@@ -7,6 +7,7 @@ dependency, so tests call it directly), and restore_commit does the actual
 file swap, moving the current logbook aside rather than deleting it so a
 mid-way failure can always be rolled back."""
 import json
+import errno
 import os
 import shutil
 import sqlite3
@@ -21,9 +22,13 @@ from sfl import config, paths
 from sfl import storage
 from sfl.debug_log import describe_error
 from sfl.services import zip_restore_recovery
-from sfl.utils import sha256_hex
+from sfl.utils import copy_stream, sha256_stream
 
 STAGING_PREFIX = "sfl_restore_"
+MAX_BACKUP_MEMBERS = 200_000
+MAX_CENTRAL_DIRECTORY_BYTES = 64 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024 * 1024
+DISK_SPACE_ERROR = "There isn't enough free disk space to restore this backup."
 # A staging folder touched more recently than this is left alone by the
 # launch sweep: the free and Pro editions share the prefix, so another
 # running copy of the app may be showing a restore preview from it.
@@ -77,6 +82,15 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
                 if reader.read(len(PRO_LOCKED_BACKUP_MARK)) == PRO_LOCKED_BACKUP_MARK:
                     return {"ok": False, "error": PRO_LOCKED_BACKUP_ERROR}
                 reader.seek(0)
+                end_record = zipfile._EndRecData(reader)
+                if end_record is None:
+                    return {"ok": False, "error": "That doesn't look like a valid backup file."}
+                if (
+                    end_record[zipfile._ECD_ENTRIES_TOTAL] > MAX_BACKUP_MEMBERS
+                    or end_record[zipfile._ECD_SIZE] > MAX_CENTRAL_DIRECTORY_BYTES
+                ):
+                    return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+                reader.seek(0)
                 with zipfile.ZipFile(reader) as zf:
                     members = []
                     for member in zf.infolist():
@@ -84,14 +98,37 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
                         if full is None:
                             return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
                         members.append((member, full))
+                    try:
+                        manifest_member = zf.getinfo("manifest.json")
+                    except KeyError:
+                        manifest_member = None
+                    if manifest_member and manifest_member.file_size > MAX_MANIFEST_BYTES:
+                        return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+                    total = sum(
+                        ((member.file_size + 4095) // 4096) * 4096 + 4096
+                        for member, _ in members if not member.is_dir()
+                    )
+                    needed = total + total // 10 + 100 * 1024 * 1024
+                    os.makedirs(staging_dir, exist_ok=True)
+                    free = shutil.disk_usage(staging_dir).free
+                    log(f"Restore preview disk space: needed={needed // (1024 * 1024)} MB, free={free // (1024 * 1024)} MB")
+                    if needed > free:
+                        return {"ok": False, "error": DISK_SPACE_ERROR}
                     for member, full in members:
                         if member.is_dir():
                             os.makedirs(full, exist_ok=True)
                         else:
                             os.makedirs(os.path.dirname(full), exist_ok=True)
-                            storage.current().write_bytes(full, zf.read(member))
+                            with zf.open(member) as source, storage.current().stored_writer(full) as destination:
+                                copy_stream(source, destination)
         except zipfile.BadZipFile:
             return {"ok": False, "error": "That doesn't look like a valid backup file."}
+        except OSError as e:
+            if e.errno == errno.ENOSPC or getattr(e, "winerror", None) == 112:
+                log(f"inspect_backup extraction ran out of disk space ({describe_error(e)})")
+                return {"ok": False, "error": DISK_SPACE_ERROR}
+            log(f"inspect_backup extraction failed ({describe_error(e)})")
+            return {"ok": False, "error": "Couldn't open that backup file."}
         except Exception as e:
             log(f"inspect_backup extraction failed ({describe_error(e)})")
             return {"ok": False, "error": "Couldn't open that backup file."}
@@ -129,7 +166,8 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
             is_db = entry_path == db_arcname
             entry_ok = os.path.isfile(full)
             if entry_ok:
-                actual_hash = sha256_hex(storage.current().read_bytes(full))
+                with storage.current().open_stored_reader(full) as stream:
+                    actual_hash = sha256_stream(stream)
                 entry_ok = actual_hash == entry.get("sha256")
             if not entry_ok:
                 if is_db:

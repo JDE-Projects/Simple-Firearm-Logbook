@@ -16,6 +16,7 @@ from sfl.render_html import _build_full_report_html, _build_single_export_html
 from sfl.services.attachments import _get_attachments
 from sfl.services.firearms import _get_firearm_row
 from sfl.services.photos import _get_photos, _photo_with_data
+from sfl.utils import copy_stream
 
 
 def export_single_html(conn, window, log, firearm_id):
@@ -81,17 +82,20 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
             for p in photos:
                 full = paths._safe_photo_path(p["filename"])
                 if full and os.path.isfile(full):
-                    zf.writestr(os.path.basename(p["filename"]), storage.current().read_bytes(full))
+                    with storage.current().open_stored_reader(full) as source, \
+                            zf.open(os.path.basename(p["filename"]), "w", force_zip64=True) as destination:
+                        copy_stream(source, destination)
             # Attachments are always fully included, unlike photos: they're
             # the point of a backup. Kept in their own folder in the zip
             # rather than flattened, since two files can share a basename.
             for a in attachments:
                 full = paths._safe_attachment_path(a["filename"])
                 if full and os.path.isfile(full):
-                    zf.writestr(
-                        f"attachments/{os.path.basename(a['filename'])}",
-                        storage.current().read_bytes(full),
-                    )
+                    with storage.current().open_stored_reader(full) as source, \
+                            zf.open(
+                                f"attachments/{os.path.basename(a['filename'])}", "w", force_zip64=True
+                            ) as destination:
+                        copy_stream(source, destination)
         log(f"Exported backup zip for firearm {f['log_number']}")
         return {"ok": True, "path": path}
     except Exception as e:
@@ -153,7 +157,9 @@ def export_full(conn, window, log, photo_depth="primary"):
                 full = paths._safe_photo_path(filename) if filename.startswith(config.PHOTOS_DIRNAME + "/") \
                     else paths._safe_attachment_path(filename)
                 if full and os.path.isfile(full):
-                    zf.writestr(filename.replace("\\", "/"), storage.current().read_bytes(full))
+                    with storage.current().open_stored_reader(full) as source, \
+                            zf.open(filename.replace("\\", "/"), "w", force_zip64=True) as destination:
+                        copy_stream(source, destination)
         log(f"Full export created, photo depth={photo_depth}, {len(firearms)} firearm(s)")
         return {"ok": True, "path": path}
     except Exception as e:

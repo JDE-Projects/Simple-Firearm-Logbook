@@ -23,7 +23,7 @@ import zipfile
 import pytest
 
 import simple_firearm_logbook as app
-from sfl import paths
+from sfl import config, paths, storage
 from sfl.services import backup, export
 from sfl.services.backup import _write_backup_zip
 
@@ -171,6 +171,49 @@ def test_manifest_format_and_schema_version(tmp_path, monkeypatch):
         assert manifest["format_version"] == 1
         assert manifest["schema_version"] == conn.execute("PRAGMA user_version").fetchone()[0]
         assert manifest["app_version"] == app.APP_VERSION
+    finally:
+        conn.close()
+
+
+def test_backup_streams_files_without_whole_file_reads(tmp_path, monkeypatch):
+    conn, _, doc_filename = _setup(tmp_path, monkeypatch)
+    document = b"a" * (3 * 1024 * 1024 + 7)
+    (tmp_path / doc_filename).write_bytes(document)
+    monkeypatch.setattr(storage.Storage, "read_bytes", lambda *args: (_ for _ in ()).throw(AssertionError()))
+    monkeypatch.setattr(storage.Storage, "snapshot_db_bytes", lambda *args: (_ for _ in ()).throw(AssertionError()))
+    try:
+        archive = tmp_path / "backup.zip"
+        result = _write_backup_zip(conn, str(archive), lambda _: None)
+        assert result["ok"], result
+        with zipfile.ZipFile(archive) as zipped:
+            assert zipped.read(doc_filename) == document
+            inventory = json.loads(zipped.read("manifest.json"))["inventory"]
+        entry = next(item for item in inventory if item["path"] == doc_filename)
+        assert entry == {"path": doc_filename, "size": len(document), "sha256": hashlib.sha256(document).hexdigest()}
+    finally:
+        conn.close()
+
+
+def test_export_zips_stream_files_without_whole_file_reads(tmp_path, monkeypatch):
+    conn, photo_filename, doc_filename = _setup(tmp_path, monkeypatch)
+    document = b"b" * (3 * 1024 * 1024 + 7)
+    conn.execute("DELETE FROM photos")
+    conn.commit()
+    (tmp_path / photo_filename).unlink()
+    (tmp_path / doc_filename).write_bytes(document)
+    monkeypatch.setattr(storage.Storage, "read_bytes", lambda *args: (_ for _ in ()).throw(AssertionError()))
+    try:
+        firearm_id = conn.execute("SELECT id FROM firearms WHERE log_number='00002'").fetchone()[0]
+        full_path = tmp_path / "full.zip"
+        single_path = tmp_path / "single.zip"
+        assert export.export_full(conn, _DialogReturning(str(full_path)), lambda _: None)["ok"]
+        assert export._export_single_backup_zip_internal(
+            conn, _DialogReturning(str(single_path)), lambda _: None, firearm_id
+        )["ok"]
+        with zipfile.ZipFile(full_path) as zipped:
+            assert zipped.read(doc_filename) == document
+        with zipfile.ZipFile(single_path) as zipped:
+            assert zipped.read("attachments/00002_1.pdf") == document
     finally:
         conn.close()
 

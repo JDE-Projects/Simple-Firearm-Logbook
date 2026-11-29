@@ -15,7 +15,7 @@ from sfl.paths import app_dir, resource_path
 from sfl.remote_debug import strip_remote_debugging
 from sfl.services import launch_restore, zip_restore_recovery
 from sfl.services import settings as settings_service
-from sfl.storage import Storage, install as install_storage
+from sfl.storage import PlainFileStorage, Storage, install as install_storage
 
 
 # Links shown in the About window, as (label, https address) pairs. An
@@ -47,7 +47,7 @@ class AppDescription:
     extension_script: str | None = None
     extension_stylesheet: str | None = None
     import_extension_fields: tuple = ()
-    storage: Storage = field(default_factory=Storage)
+    storage: Storage = field(default_factory=PlainFileStorage)
 
 
 DEFAULT_APP_DESCRIPTION = AppDescription(

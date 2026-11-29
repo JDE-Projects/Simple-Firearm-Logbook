@@ -7,11 +7,33 @@ import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 _USERS_PATH_RE = re.compile(r"([\\/][Uu]sers[\\/])([^\\/]+)([\\/])")
+COPY_CHUNK_BYTES = 1024 * 1024
 
 
 def sha256_hex(data: bytes) -> str:
     """Sha256 hex digest of a bytes object already held in memory."""
     return hashlib.sha256(data).hexdigest()
+
+
+def copy_stream(source, dest):
+    """Copy source to dest in chunks and return its byte count and SHA-256."""
+    digest = hashlib.sha256()
+    byte_count = 0
+    while chunk := source.read(COPY_CHUNK_BYTES):
+        written = dest.write(chunk)
+        if written is not None and written != len(chunk):
+            raise OSError("short write while copying stream")
+        digest.update(chunk)
+        byte_count += len(chunk)
+    return byte_count, digest.hexdigest()
+
+
+def sha256_stream(stream):
+    """Return the SHA-256 digest of a readable stream without buffering it."""
+    digest = hashlib.sha256()
+    while chunk := stream.read(COPY_CHUNK_BYTES):
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _redact_username(text: str) -> str:

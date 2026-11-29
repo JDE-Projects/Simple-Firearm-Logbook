@@ -435,3 +435,9 @@ def test_newer_schema_error_message(monkeypatch, opened_by_pro, expected_message
     launcher.platform_win._show_newer_schema_error("Example Logbook", opened_by_pro)
 
     assert calls == [(0, expected_message, "Example Logbook", 0x10)]
+
+
+def test_default_app_description_uses_plain_file_storage():
+    from sfl.storage import PlainFileStorage
+
+    assert isinstance(launcher.DEFAULT_APP_DESCRIPTION.storage, PlainFileStorage)
