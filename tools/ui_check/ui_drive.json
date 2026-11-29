@@ -98,9 +98,14 @@
       "fixture": "tools/ui_check/fixture_launch_restore_link.py",
       "timeout_s": 120
     },
-    "bottom-bar": {
-      "script": "tools/ui_check/bottom_bar.js",
-      "fixture": "tools/ui_check/fixture_bottom_bar.py",
+    "update-label": {
+      "script": "tools/ui_check/update_label.js",
+      "fixture": "tools/ui_check/fixture_update_label.py",
+      "timeout_s": 120
+    },
+    "update-check": {
+      "script": "tools/ui_check/update_check.js",
+      "fixture": "tools/ui_check/fixture_startup_check_off.py",
       "timeout_s": 120
     },
     "theme-save-fail": {

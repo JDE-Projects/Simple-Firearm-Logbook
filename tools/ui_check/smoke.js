@@ -20,10 +20,18 @@ export default async function smoke(helpers) {
   await waitFor("typeof api === 'function' && api() && typeof api().get_config === 'function'", 10000);
   const cfg = await evaluate("api().get_config()");
   check("get_config answers over the real bridge", !!cfg && cfg.ok === true, JSON.stringify(cfg));
-  await waitFor("document.getElementById('verLabel').textContent.length > 0", 10000);
-  const verLabel = await evaluate("document.getElementById('verLabel').textContent");
-  check("version label matches the version get_config returned",
-    verLabel === "v" + cfg.version && /^v\d+\.\d+\.\d+$/.test(verLabel), `${verLabel} vs v${cfg.version}`);
+  await click("#menu-help");
+  await click('[data-menu-item="about"]');
+  await waitFor("document.getElementById('aboutModalScrim').classList.contains('open')", 5000);
+  const aboutVersion = await evaluate("document.getElementById('aboutVersion').textContent");
+  check("About shows the version get_config returned", aboutVersion === "Version " + cfg.version,
+    `${aboutVersion} vs Version ${cfg.version}`);
+  const aboutLinks = await evaluate("JSON.stringify([...document.querySelectorAll('#aboutLinks a')].map(a => [a.textContent, a.getAttribute('href'), a.target]))");
+  check("About lists its three links, each opening outside the app window",
+    JSON.stringify(JSON.parse(aboutLinks).map(l => l[0])) === JSON.stringify(["Website", "GitHub", "Buy me a coffee"]) &&
+    JSON.parse(aboutLinks).every(l => l[1].startsWith("https://") && l[2] === "_blank"), aboutLinks);
+  await screenshot("about");
+  await click("#aboutModalClose");
 
   // b) the planted firearm is listed and opens.
   const rowSel = `tr[onclick="openDetail(${fixture.firearm_id})"]`;

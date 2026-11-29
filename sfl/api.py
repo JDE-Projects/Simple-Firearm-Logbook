@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+import urllib.parse
 
 from sfl import config, db, paths, platform_win
 from sfl.debug_log import DebugLog, describe_error
@@ -17,6 +18,7 @@ from sfl.services import extension as extension_service
 from sfl.services import firearms as firearms_service
 from sfl.services import imports as imports_service
 from sfl.services import photos as photos_service
+from sfl.services import readme as readme_service
 from sfl.services import restore as restore_service
 from sfl.services import settings as settings_service
 from sfl.utils import _redact_username
@@ -30,6 +32,25 @@ _PAGE_LOG_EVENTS = (
     "extension_reported",
 )
 
+
+
+def _about_links(links, log):
+    """The About window's links as label and address pairs. Only plain https
+    addresses with a label are passed to the page; anything else is left out
+    and logged."""
+    result = []
+    for entry in links or ():
+        try:
+            label, url = entry
+        except (TypeError, ValueError):
+            log("About link skipped: not a label and address pair")
+            continue
+        parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if not isinstance(label, str) or not label.strip() or parts is None or parts.scheme != "https" or not parts.netloc:
+            log("About link skipped: needs a label and an https address")
+            continue
+        result.append({"label": label, "url": url})
+    return result
 
 class Api:
     """Bridge exposed to the UI. Methods return JSON-able dicts; the UI awaits."""
@@ -117,6 +138,7 @@ class Api:
             "ok": True,
             "product_name": self._app_description.product_name,
             "update_link": self._app_description.update_link,
+            "about_links": _about_links(self._app_description.about_links, self._log),
         }
 
     def get_extension(self):
@@ -436,6 +458,9 @@ class Api:
     def open_url(self, url: str):
         """Open a link in the system browser, never by navigating the app window."""
         return settings_service.open_url(self._log, url)
+
+    def open_readme(self):
+        return readme_service.open_readme(self._log)
 
     def check_update(self):
         """Compare the latest published release to APP_VERSION. Quiet in the UI on

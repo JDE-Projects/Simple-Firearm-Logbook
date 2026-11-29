@@ -18,6 +18,15 @@ from sfl.services import settings as settings_service
 from sfl.storage import Storage, install as install_storage
 
 
+# Links shown in the About window, as (label, https address) pairs. An
+# embedding app can supply its own or an empty tuple for none.
+DEFAULT_ABOUT_LINKS = (
+    ("Website", "https://jde-projects.com"),
+    ("GitHub", "https://github.com/JDE-Projects/Simple-Firearm-Logbook"),
+    ("Buy me a coffee", "https://ko-fi.com/jdeprojects"),
+)
+
+
 @dataclass(frozen=True)
 class AppDescription:
     """Values an embedding app supplies to identify and start the logbook."""
@@ -30,6 +39,7 @@ class AppDescription:
     update_repo: str
     update_link: str
     themes: tuple = ("dark", "light")
+    about_links: tuple = DEFAULT_ABOUT_LINKS
     api_class: type = Api
     open_database: Callable = open_db
     prepare_database: Callable = startup.prepare_database

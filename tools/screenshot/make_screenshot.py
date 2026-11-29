@@ -43,7 +43,7 @@ OUT_IMAGE = os.path.join(
 
 # Each theme is laid out at this size and captured at half scale, giving two
 # 900x425 halves and the 1800x425 composite used by the README. The height
-# closes just below the table with the bottom bar still visible.
+# closes just below the table.
 LAYOUT_WIDTH = 1800
 LAYOUT_HEIGHT = 850
 CAPTURE_SCALE = 0.5
@@ -95,7 +95,6 @@ def build_setup_script(version: str) -> str:
         f"FIREARMS = {json.dumps(scene.FIREARMS)};"
         "showDisposed = true;"
         "document.getElementById('showDisposedToggle').checked = true;"
-        f"document.getElementById('verLabel').textContent = 'v' + {json.dumps(version)};"
         "if (typeof renderOwnedCounter === 'function') renderOwnedCounter();"
         "if (typeof renderTable === 'function') renderTable();"
     )

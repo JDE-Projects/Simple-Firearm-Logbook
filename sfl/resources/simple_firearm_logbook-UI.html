@@ -87,6 +87,10 @@ button svg { pointer-events:none; }
 .app-header .byline a { color:var(--accent); cursor:pointer; text-decoration:none; }
 .app-header .byline a:hover { text-decoration:underline; }
 .app-header .head-right { display:flex; align-items:center; gap:12px; flex:0 0 auto; justify-self:end; }
+#updateLabel { font-family:inherit; font-size:11.5px; font-weight:500; color:var(--accent);
+  background:transparent; border:0; padding:0; cursor:pointer; white-space:nowrap; }
+#updateLabel[hidden] { display:none; }
+#updateLabel:hover { text-decoration:underline; }
 .menus { display:flex; align-items:center; gap:2px; position:relative; }
 .mb-item { font-family:"Sora",sans-serif; font-size:13px; color:var(--text-dim); background:transparent; border:1px solid transparent; border-radius:var(--radius-sm); padding:7px 11px; cursor:default; position:relative; line-height:1.2; }
 .mb-wrap { position:relative; }
@@ -336,6 +340,18 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 .modal h3 { margin:0 0 16px; font-size:15px; font-weight:700; }
 .modal .m-msg { font-size:13.5px; color:var(--text); margin-bottom:18px; line-height:1.55; }
 .modal .m-msg .m-detail { display:block; margin-top:8px; color:var(--text-dim); font-size:12.5px; }
+.modal .m-msg a { color:var(--accent); text-decoration:none; font-weight:500; }
+.modal .m-msg a:hover { text-decoration:underline; }
+.about-head { display:flex; align-items:center; gap:16px; margin-bottom:20px; }
+.about-glyph { width:64px; height:64px; border-radius:16px; flex:0 0 auto; display:block; box-shadow:0 0 24px var(--glow); }
+.about-head h3 { margin:0 0 4px; }
+.about-version { font-size:13px; color:var(--text-dim); }
+.about-by { font-family:"JetBrains Mono", monospace; font-size:11.5px; color:var(--text-faint); margin-top:3px; }
+.about-links { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13.5px; margin-bottom:18px; }
+.about-links[hidden] { display:none; }
+.about-links a { color:var(--accent); text-decoration:none; font-weight:500; }
+.about-links a:hover { text-decoration:underline; }
+.about-links .sep { color:var(--text-faint); }
 .modal .m-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
 .export-note { font-size:12.5px; color:var(--green); margin:-4px 0 12px; }
 .br-head { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
@@ -394,38 +410,13 @@ table.import-preview-table tbody tr.row-error { opacity:.65; }
 
 /* ---- toast (in-theme banner, never a native alert): red for errors, .info for notices ---- */
 .toast {
-  position:fixed; bottom:60px; left:50%; transform:translateX(-50%); z-index:100;
+  position:fixed; bottom:24px; left:50%; transform:translateX(-50%); z-index:100;
   background:var(--panel-2); border:1px solid color-mix(in srgb, var(--red) 45%, var(--border-2));
   color:var(--red); font-size:12.5px; padding:9px 18px; border-radius:var(--radius-sm);
   box-shadow:0 10px 30px rgba(0,0,0,.4); display:none;
 }
 .toast.info { border-color:var(--border-2); color:var(--text); }
 
-/* ---- bottom bar ---- */
-/* equal side columns keep the update notice on the window's true center,
-   however wide the version and button on the right are */
-.bottom-bar {
-  flex:0 0 auto; height:44px;
-  background:var(--bg-2); border-top:1px solid var(--border);
-  display:grid; grid-template-columns:1fr minmax(0, auto) 1fr;
-  align-items:center; gap:10px; padding:0 18px;
-}
-.bottom-bar .bar-left, .bottom-bar .bar-right { display:flex; align-items:center; gap:10px; }
-.bottom-bar .bar-right { justify-content:flex-end; }
-.bottom-bar .bar-center { display:flex; align-items:center; justify-content:center; min-width:0; }
-#updateNotice { font-size:11.5px; color:var(--text-dim); transition:opacity .5s ease; }
-#updateNotice a { color:var(--accent); text-decoration:none; font-weight:500; }
-#updateNotice a:hover { text-decoration:underline; }
-#verLabel { font-family:"JetBrains Mono", monospace; font-size:11px; color:var(--text-faint); }
-#updateBtn {
-  font-family:inherit; font-size:11.5px; font-weight:500; color:var(--text-dim);
-  background:transparent; border:1px solid var(--border-2);
-  border-radius:var(--radius-sm); padding:4px 10px;
-  cursor:pointer; transition:all .15s; white-space:nowrap;
-}
-#updateBtn:hover { border-color:var(--accent); color:var(--text); transform:translateY(-1px); }
-#updateBtn:active { transform:translateY(0); }
-#updateBtn:disabled { opacity:.38; cursor:not-allowed; transform:none; }
 /* ---- keyboard focus ---- */
 /* One teal ring for whatever the keyboard lands on. The gap left by the
    offset keeps the ring readable against teal fills. Text fields keep their
@@ -450,6 +441,7 @@ input[type="radio"]:focus-visible,
     </div>
     <div class="owned-counter" id="ownedCounter"></div>
     <div class="head-right">
+      <button type="button" id="updateLabel" hidden>Update available</button>
       <div class="menus" id="menuBar" role="menubar" aria-label="Application menu"></div>
     </div>
   </header>
@@ -1025,13 +1017,29 @@ input[type="radio"]:focus-visible,
     </div>
   </div>
 
-  <!-- update check failure modal -->
-  <div class="modal-scrim" id="updateErrModalScrim">
+  <div class="modal-scrim" id="updateModalScrim">
     <div class="modal">
-      <h3>Couldn't check for updates</h3>
-      <div class="m-msg" id="update-err-msg"></div>
+      <h3>Check for updates</h3>
+      <div class="m-msg" id="updateModalMsg"></div>
       <div class="m-foot">
-        <button class="btn" onclick="closeUpdateErrorModal()">Close</button>
+        <button class="btn" id="updateModalClose" onclick="closeUpdateModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-scrim" id="aboutModalScrim">
+    <div class="modal">
+      <div class="about-head">
+        <img class="about-glyph" src="simple_firearm_logbook.png" alt="">
+        <div>
+          <h3 id="aboutProductName">Simple Firearm Logbook</h3>
+          <div class="about-version" id="aboutVersion"></div>
+          <div class="about-by">by JDE-Projects</div>
+        </div>
+      </div>
+      <div class="about-links" id="aboutLinks"></div>
+      <div class="m-foot">
+        <button class="btn" id="aboutModalClose" onclick="closeAboutModal()">Close</button>
       </div>
     </div>
   </div>
@@ -1048,17 +1056,6 @@ input[type="radio"]:focus-visible,
 
   <div id="extension-root" style="display:none;"></div>
   <div class="toast" id="toast"></div>
-
-  <div class="bottom-bar">
-    <div class="bar-left"></div>
-    <div class="bar-center">
-      <span id="updateNotice"></span>
-    </div>
-    <div class="bar-right">
-      <span id="verLabel"></span>
-      <button id="updateBtn">Check for updates</button>
-    </div>
-  </div>
 
 <script>
 function $(id){ return document.getElementById(id); }
@@ -1082,9 +1079,15 @@ let STATE = {
   startupUpdateCheck:true,
   startupCheck:"pending",
   updateLink:"https://github.com/JDE-Projects/Simple-Firearm-Logbook/blob/main/README.md#updating",
+  aboutLinks:[
+    {label:"Website", url:"https://jde-projects.com"},
+    {label:"GitHub", url:"https://github.com/JDE-Projects/Simple-Firearm-Logbook"},
+    {label:"Buy me a coffee", url:"https://ko-fi.com/jdeprojects"},
+  ],
 };
 let FIREARMS = [];
 let AUTOCOMPLETE = { makes:[], calibers:[], types:[] };
+const UPDATE = {result:null, inFlight:null};
 const FIREARM_TYPES = ["Pistol","Revolver","Rifle","Shotgun","Receiver","Frame","Suppressor","Machinegun","SBR","SBS","AOW","Destructive Device"];
 const SUBTYPES = ["Bolt","Lever","Pump","Semi-auto","Automatic","Break","Single-shot","Muzzleloader"];
 let currentSearch = "";
@@ -1519,6 +1522,20 @@ const menuDefinitions = [
       {id:"startup-check", label:"Check for updates at startup", checked:STATE.startupUpdateCheck, action:() => setStartupUpdateCheck(!STATE.startupUpdateCheck)},
     ];
   }},
+  {key:"help", label:"Help", mnemonic:"H", build(){
+    const items = [];
+    if (UPDATE.result && UPDATE.result.update){
+      items.push({id:"update-available", label:"Update available (v" + UPDATE.result.version + ")", action:openUpdateModal});
+      items.push({separator:true});
+    }
+    items.push(
+      {id:"view-readme", label:"View README", action:viewReadme},
+      {id:"check-updates", label:"Check for updates…", action:openUpdateModalAndCheck},
+      {separator:true},
+      {id:"about", label:"About " + $("appTitle").textContent, action:openAboutModal},
+    );
+    return items;
+  }},
 ];
 
 function menuButton(index){ return $("menu-" + menuDefinitions[index].key); }
@@ -1625,7 +1642,9 @@ function populateMenu(definition, menu){
     menu.appendChild(item);
   });
 }
-function renderMenus(){
+function renderMenuBar(){
+  // A rebuild replaces every button, so an open menu closes first.
+  closeMenus();
   const bar = $("menuBar");
   bar.replaceChildren();
   menuDefinitions.forEach((definition, index) => {
@@ -1716,7 +1735,7 @@ window.addEventListener("blur", () => document.body.classList.remove("show-mn"))
 // A dialog or the photo view opening while a menu is open closes the menu.
 new MutationObserver(() => { if (activeMenu !== null && menusBlocked()) closeMenus(); })
   .observe(document.body, {subtree:true, attributes:true, attributeFilter:["class"]});
-renderMenus();
+renderMenuBar();
 
 /* ---------- add / edit firearm modal ---------- */
 async function openAddFirearmModal(){
@@ -3041,50 +3060,126 @@ async function setStartupUpdateCheck(on){
 }
 
 /* ---------- update check ---------- */
-function fadeNotice(){
-  const notice = $("updateNotice");
-  setTimeout(() => {
-    notice.style.opacity = "0";
-    setTimeout(() => { notice.textContent = ""; notice.style.opacity = "1"; }, 500);
-  }, 5000);
+let updateModalReturnFocus = null;
+let aboutModalReturnFocus = null;
+
+function refreshUpdateIndicators(){
+  $("updateLabel").hidden = !(UPDATE.result && UPDATE.result.update);
 }
-function openUpdateErrorModal(reason){
-  $("update-err-msg").textContent = reason;
-  $("updateErrModalScrim").classList.add("open");
-}
-function closeUpdateErrorModal(){
-  $("updateErrModalScrim").classList.remove("open");
-}
-function buildUpdateNotice(version){
-  return 'Update available: <a href="' + esc(STATE.updateLink) + '" target="_blank" rel="noopener">v' + esc(version) + '</a>';
-}
-$("updateBtn").onclick = async () => {
-  const btn = $("updateBtn");
-  const notice = $("updateNotice");
-  btn.disabled = true;
-  btn.textContent = "Checking...";
-  notice.style.opacity = "1";
-  notice.innerHTML = "";
-  try {
-    const r = await api().check_update();
-    if (r && r.update) {
-      notice.innerHTML = buildUpdateNotice(r.version);
-    } else if (r && r.offline) {
-      notice.textContent = "Couldn't reach GitHub to check for updates.";
-      fadeNotice();
-      openUpdateErrorModal(r.reason || "The app couldn't run the update check.");
-    } else {
-      notice.textContent = "You're on the latest version (v" + r.current + ")";
-      fadeNotice();
-    }
-  } catch (e) {
-    notice.textContent = "Couldn't reach GitHub to check for updates.";
-    fadeNotice();
-    openUpdateErrorModal("The app couldn't run the update check.");
+function renderUpdateModal(){
+  const message = $("updateModalMsg");
+  if (UPDATE.inFlight){
+    message.textContent = "Checking for updates…";
+  } else if (UPDATE.result && UPDATE.result.update){
+    message.innerHTML = "Version v" + esc(UPDATE.result.version) +
+      " is available. <a href=\"" + esc(STATE.updateLink) +
+      "\" target=\"_blank\" rel=\"noopener\">Get it on GitHub</a>";
+  } else if (UPDATE.result && UPDATE.result.offline){
+    const heading = document.createElement("div");
+    heading.textContent = "Couldn't reach GitHub to check for updates.";
+    const reason = document.createElement("div");
+    reason.textContent = UPDATE.result.reason || "The app couldn't run the update check.";
+    message.replaceChildren(heading, reason);
+  } else if (UPDATE.result){
+    message.textContent = "You're on the latest version (v" + UPDATE.result.current + ").";
+  } else {
+    message.textContent = "Checking for updates…";
   }
-  btn.disabled = false;
-  btn.textContent = "Check for updates";
-};
+}
+function openUpdateModal(){
+  if (!$("updateModalScrim").classList.contains("open")){
+    updateModalReturnFocus = document.activeElement;
+    $("updateModalScrim").classList.add("open");
+    setTimeout(() => $("updateModalClose").focus(), 0);
+  }
+  renderUpdateModal();
+}
+function closeUpdateModal(){
+  $("updateModalScrim").classList.remove("open");
+  if (updateModalReturnFocus && typeof updateModalReturnFocus.focus === "function") updateModalReturnFocus.focus();
+  updateModalReturnFocus = null;
+}
+function runUpdateCheck(){
+  if (UPDATE.inFlight) return UPDATE.inFlight;
+  UPDATE.inFlight = (async () => {
+    let result = null;
+    try {
+      result = await api().check_update();
+      if (!result) throw new Error("Empty update result");
+    } catch (error) {
+      result = {offline:true, reason:"The app couldn't run the update check."};
+    }
+    UPDATE.result = result;
+    UPDATE.inFlight = null;
+    refreshUpdateIndicators();
+    if ($("updateModalScrim").classList.contains("open")) renderUpdateModal();
+    return result;
+  })();
+  if ($("updateModalScrim").classList.contains("open")) renderUpdateModal();
+  return UPDATE.inFlight;
+}
+async function openUpdateModalAndCheck(){
+  openUpdateModal();
+  await runUpdateCheck();
+}
+async function runStartupUpdateCheck(){
+  if (!STATE.startupUpdateCheck){
+    STATE.startupCheck = "skipped";
+    return;
+  }
+  STATE.startupCheck = "running";
+  try {
+    await runUpdateCheck();
+  } finally {
+    STATE.startupCheck = "ran";
+  }
+}
+async function viewReadme(){
+  let result = null;
+  try { result = await api().open_readme(); } catch (error) { result = null; }
+  if (!result || !result.ok) showToast((result && result.error) || "Couldn't open the README file.");
+}
+function openAboutModal(){
+  aboutModalReturnFocus = document.activeElement;
+  $("aboutProductName").textContent = $("appTitle").textContent;
+  $("aboutVersion").textContent = "Version " + STATE.version;
+  // Plain links open in the system browser, never in the app window.
+  const links = $("aboutLinks");
+  links.replaceChildren();
+  STATE.aboutLinks.forEach((link, index) => {
+    if (index){
+      const sep = document.createElement("span");
+      sep.className = "sep";
+      sep.textContent = "·";
+      links.appendChild(sep);
+    }
+    const anchor = document.createElement("a");
+    anchor.href = link.url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener";
+    anchor.textContent = link.label;
+    links.appendChild(anchor);
+  });
+  links.hidden = STATE.aboutLinks.length === 0;
+  $("aboutModalScrim").classList.add("open");
+  setTimeout(() => $("aboutModalClose").focus(), 0);
+}
+function closeAboutModal(){
+  $("aboutModalScrim").classList.remove("open");
+  if (aboutModalReturnFocus && typeof aboutModalReturnFocus.focus === "function") aboutModalReturnFocus.focus();
+  aboutModalReturnFocus = null;
+}
+$("updateLabel").onclick = openUpdateModal;
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($("updateModalScrim").classList.contains("open")){
+    e.preventDefault();
+    closeUpdateModal();
+  } else if ($("aboutModalScrim").classList.contains("open")){
+    e.preventDefault();
+    closeAboutModal();
+  }
+});
 
 /* ---------- boot ---------- */
 async function boot(){
@@ -3096,7 +3191,6 @@ async function boot(){
   STATE.version = cfg.version;
   STATE.allowedThemes = Array.isArray(cfg.themes) ? cfg.themes : ["dark","light"];
   STATE.startupUpdateCheck = cfg.startup_update_check !== false;
-  $("verLabel").textContent = "v" + (STATE.version || "1.0.0");
 
   try {
     const appInfo = await api().get_app_info();
@@ -3104,6 +3198,7 @@ async function boot(){
       document.title = appInfo.product_name;
       $("appTitle").textContent = appInfo.product_name;
       STATE.updateLink = appInfo.update_link;
+      if (Array.isArray(appInfo.about_links)) STATE.aboutLinks = appInfo.about_links;
     }
   } catch (error) {
     // Keep the bundled product name and update link when app information is unavailable.
@@ -3149,22 +3244,7 @@ async function boot(){
   await Promise.all([loadFirearms(), loadAutocomplete()]);
   emitExtensionEvent("started", {});
 
-  // quiet startup update check, silent on failure
-  if (!STATE.startupUpdateCheck){
-    STATE.startupCheck = "skipped";
-    return;
-  }
-  STATE.startupCheck = "running";
-  try {
-    const r = await api().check_update();
-    if (r && r.update){
-      $("updateNotice").innerHTML = buildUpdateNotice(r.version);
-    }
-  } catch (error) {
-    // The startup check is quiet on failure.
-  } finally {
-    STATE.startupCheck = "ran";
-  }
+  runStartupUpdateCheck();
 }
 window.addEventListener("pywebviewready", boot);
 </script>
