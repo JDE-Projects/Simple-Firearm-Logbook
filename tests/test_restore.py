@@ -1044,3 +1044,35 @@ def test_restore_cancel_logs_a_staging_folder_it_cannot_delete(tmp_path, monkeyp
 
     assert len(logged) == 1 and "cleanup failed (PermissionError)" in logged[0]
     assert api._restore_staging is None
+
+
+LOCKED_BACKUP_ERROR = (
+    "This backup is locked by Simple Firearm Logbook Pro's password protection. "
+    "Restore it in Simple Firearm Logbook Pro."
+)
+
+
+def test_pro_locked_backup_names_where_it_restores(tmp_path):
+    locked = tmp_path / "locked.zip"
+    locked.write_bytes(b"SFLPBACK" + b"\x01" * 100)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    messages, log = _log_collector()
+
+    preview = inspect_backup(str(locked), str(staging), log)
+
+    assert preview == {"ok": False, "error": LOCKED_BACKUP_ERROR}
+    assert list(staging.iterdir()) == []
+
+
+@pytest.mark.parametrize("contents", [b"", b"SFLP", b"not a backup at all"])
+def test_other_non_zip_files_keep_the_invalid_backup_message(tmp_path, contents):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(contents)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    messages, log = _log_collector()
+
+    preview = inspect_backup(str(bad), str(staging), log)
+
+    assert preview == {"ok": False, "error": "That doesn't look like a valid backup file."}

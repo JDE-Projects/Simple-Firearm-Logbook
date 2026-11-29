@@ -28,6 +28,14 @@ STAGING_PREFIX = "sfl_restore_"
 # launch sweep: the free and Pro editions share the prefix, so another
 # running copy of the app may be showing a restore preview from it.
 STALE_STAGING_SECONDS = 60 * 60
+# Simple Firearm Logbook Pro's password-protected backups start with this
+# mark. Only Pro can open them, so restore names where they open instead of
+# calling them invalid.
+PRO_LOCKED_BACKUP_MARK = b"SFLPBACK"
+PRO_LOCKED_BACKUP_ERROR = (
+    "This backup is locked by Simple Firearm Logbook Pro's password protection. "
+    "Restore it in Simple Firearm Logbook Pro."
+)
 
 
 def restore_pick(window, log, schema_version=config.SCHEMA_VERSION):
@@ -65,19 +73,23 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
     this directly."""
     try:
         try:
-            with storage.current().open_backup_reader(zip_path) as reader, zipfile.ZipFile(reader) as zf:
-                members = []
-                for member in zf.infolist():
-                    full = paths._safe_resolve_path(staging_dir, member.filename)
-                    if full is None:
-                        return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
-                    members.append((member, full))
-                for member, full in members:
-                    if member.is_dir():
-                        os.makedirs(full, exist_ok=True)
-                    else:
-                        os.makedirs(os.path.dirname(full), exist_ok=True)
-                        storage.current().write_bytes(full, zf.read(member))
+            with storage.current().open_backup_reader(zip_path) as reader:
+                if reader.read(len(PRO_LOCKED_BACKUP_MARK)) == PRO_LOCKED_BACKUP_MARK:
+                    return {"ok": False, "error": PRO_LOCKED_BACKUP_ERROR}
+                reader.seek(0)
+                with zipfile.ZipFile(reader) as zf:
+                    members = []
+                    for member in zf.infolist():
+                        full = paths._safe_resolve_path(staging_dir, member.filename)
+                        if full is None:
+                            return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+                        members.append((member, full))
+                    for member, full in members:
+                        if member.is_dir():
+                            os.makedirs(full, exist_ok=True)
+                        else:
+                            os.makedirs(os.path.dirname(full), exist_ok=True)
+                            storage.current().write_bytes(full, zf.read(member))
         except zipfile.BadZipFile:
             return {"ok": False, "error": "That doesn't look like a valid backup file."}
         except Exception as e:
