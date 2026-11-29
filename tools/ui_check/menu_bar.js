@@ -183,7 +183,13 @@ export default async function menuBar(helpers) {
   await click("#menu-settings");
   await click('[data-menu-item="theme-light"]');
   await waitFor("document.body.classList.contains('light') && document.body.classList.contains('theme-light')", 5000);
-  const savedLight = await evaluate("api().get_config()");
+  // The page switches theme at once and saves in the background, so wait for the save.
+  let savedLight = null;
+  for (let i = 0; i < 25; i += 1) {
+    savedLight = await evaluate("api().get_config()");
+    if (savedLight && savedLight.theme === "light") break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   check("choosing Light saves the theme", savedLight.theme === "light", JSON.stringify(savedLight));
   await click("#menu-settings");
   await screenshot("menu-settings-light");
