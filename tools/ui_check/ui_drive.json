@@ -108,6 +108,11 @@
       "fixture": "tools/ui_check/fixture_startup_check_off.py",
       "timeout_s": 120
     },
+    "extension-seam": {
+      "script": "tools/ui_check/extension_seam.js",
+      "fixture": "tools/ui_check/fixture_update_label.py",
+      "timeout_s": 180
+    },
     "theme-save-fail": {
       "script": "tools/ui_check/theme_save_fail.js",
       "fixture": "tools/ui_check/fixture_theme_save_fail.py",
