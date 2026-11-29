@@ -127,14 +127,17 @@ button.btn.small { padding:6px 10px; font-size:12px; }
 
 /* ---- toolbar (list view) ---- */
 .toolbar {
-  padding:0 24px 12px; flex:0 0 auto; display:flex; align-items:center;
-  justify-content:space-between; gap:14px; flex-wrap:wrap;
+  padding:0 24px 12px; flex:0 0 auto; display:grid; align-items:center;
+  grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr); gap:14px;
 }
-.toolbar-left { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.toolbar-right { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+/* Each part is pinned to its row: the filters come before the buttons in the
+   markup, so automatic placement would push the buttons under the filters. */
+.toolbar-left { grid-row:1; grid-column:1; display:flex; align-items:center; justify-content:start; }
+#searchRowSlot { grid-row:1; grid-column:2; }
+.toolbar-right { grid-row:1; grid-column:3; display:flex; align-items:center; justify-content:end; gap:10px; flex-wrap:wrap; }
 /* Filters get their own full-width row under the search and buttons, so
    added filter toggles never push the buttons onto a second line. */
-.toolbar-filters { order:3; flex-basis:100%; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.toolbar-filters { grid-row:2; grid-column:1 / -1; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .toolbar-filters .filter-divider { width:1px; height:18px; background:var(--border-2); }
 #extensionFilterToggles { display:contents; }
 #toolbarSlot:empty, #detailSlot:empty, #firearmFormSlot:empty, #dispositionSlot:empty,
@@ -457,6 +460,7 @@ input[type="radio"]:focus-visible,
           </button>
         </div>
       </div>
+      <div id="searchRowSlot"></div>
       <div class="toolbar-filters">
         <label class="show-disposed-toggle">
           <input type="checkbox" id="showDisposedToggle" onchange="onShowDisposedChange()">
@@ -1096,6 +1100,7 @@ const activeGroups = new Set();
 const extensionFilters = [];
 const extensionBadges = [];
 const dialogHooks = Object.create(null);
+const extensionKeyPattern = /^[a-z][a-z0-9-]{0,31}$/;
 const reportedFilterErrors = new Set();
 const reportedBadgeErrors = new WeakSet();
 const extensionHandlers = {
@@ -1145,6 +1150,7 @@ window.SFL = {
     toolbar: $("toolbarSlot"), detail: $("detailSlot"), firearmForm: $("firearmFormSlot"),
     disposition: $("dispositionSlot"), markOwned: $("markOwnedSlot"),
     deleteFirearm: $("deleteFirearmSlot"), restore: $("restoreSlot"), csvImport: $("csvImportSlot"),
+    searchRow: $("searchRowSlot"),
   },
   on(eventName, handler){
     if (!Object.prototype.hasOwnProperty.call(extensionHandlers, eventName)) {
@@ -1154,6 +1160,24 @@ window.SFL = {
   },
   reportError(message){
     reportExtensionError("extension_reported", message);
+  },
+  addMenu(definition){
+    if (!definition || typeof definition.key !== "string" || !extensionKeyPattern.test(definition.key)) throw new Error("A menu key must use lowercase letters, digits, or hyphens and start with a letter.");
+    if (menuDefinitions.some(existing => existing.key === definition.key)) throw new Error('A menu with key "' + definition.key + '" is already registered.');
+    if (typeof definition.label !== "string" || !definition.label.trim()) throw new Error("A menu needs a non-empty label.");
+    if (typeof definition.build !== "function") throw new Error("A menu needs a build function.");
+    if (definition.mnemonic !== undefined && (typeof definition.mnemonic !== "string" || !/^[A-Za-z]$/.test(definition.mnemonic))) throw new Error("A menu mnemonic must be one letter.");
+    if (definition.mnemonic && menuDefinitions.some(existing => existing.mnemonic && existing.mnemonic.toLowerCase() === definition.mnemonic.toLowerCase())) throw new Error('A menu mnemonic "' + definition.mnemonic + '" is already registered.');
+    closeMenus();
+    const helpIndex = menuDefinitions.findIndex(existing => existing.key === "help");
+    menuDefinitions.splice(helpIndex, 0, {...definition, extension:true});
+    renderMenuBar();
+  },
+  addTheme(definition){
+    if (!definition || typeof definition.key !== "string" || !extensionKeyPattern.test(definition.key)) throw new Error("A theme key must use lowercase letters, digits, or hyphens and start with a letter.");
+    if (themeDefinitions.some(existing => existing.key === definition.key)) throw new Error('A theme with key "' + definition.key + '" is already registered.');
+    if (typeof definition.label !== "string" || !definition.label.trim()) throw new Error("A theme needs a non-empty label.");
+    themeDefinitions.push({key:definition.key, label:definition.label});
   },
   refreshList(){ renderTable(); },
   addFilter(filter){
@@ -1568,9 +1592,9 @@ function openMenu(index, focusItem=false){
   const count = menuDefinitions.length;
   index = (index + count) % count;
   if (activeMenu !== null && activeMenu !== index) closeMenus();
-  activeMenu = index;
   const button = setMenuFocus(index);
-  populateMenu(menuDefinitions[index], menuDropdown(index));
+  if (!populateMenu(menuDefinitions[index], menuDropdown(index))) return;
+  activeMenu = index;
   button.classList.add("open");
   button.setAttribute("aria-expanded", "true");
   menuDropdown(index).classList.add("open");
@@ -1581,7 +1605,13 @@ function activateMenuItem(item){
   if (item.disabled) return;
   const action = item._menuAction;
   closeMenus();
-  if (action) Promise.resolve(action()).catch(() => showToast("Couldn't complete that menu action."));
+  if (!action) return;
+  const onFailure = error => {
+    if (item._menuExtension) reportExtensionError("extension_handler_failed", extensionErrorMessage(error));
+    else showToast("Couldn't complete that menu action.");
+  };
+  try { Promise.resolve(action()).catch(onFailure); }
+  catch (error) { onFailure(error); }
 }
 // Restore and import replace or add to the list, so they start from it.
 async function openRestoreFromMenu(){
@@ -1599,48 +1629,68 @@ async function exitApplication(){
 }
 
 function populateMenu(definition, menu){
-  menu.replaceChildren();
-  definition.build().forEach(entry => {
-    if (entry.heading){
-      const heading = document.createElement("div");
-      heading.className = "dd-heading";
-      heading.setAttribute("role", "presentation");
-      heading.textContent = entry.heading;
-      menu.appendChild(heading);
-      return;
-    }
-    if (entry.separator){
-      const separator = document.createElement("div");
-      separator.className = "dd-sep";
-      separator.setAttribute("role", "separator");
-      menu.appendChild(separator);
-      return;
-    }
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "dd-item";
-    item.dataset.menuItem = entry.id;
-    item.tabIndex = -1;
-    item.setAttribute("role", entry.checked === undefined ? "menuitem" : entry.radio ? "menuitemradio" : "menuitemcheckbox");
-    if (entry.checked !== undefined) item.setAttribute("aria-checked", String(!!entry.checked));
-    if (entry.title) item.title = entry.title;
-    if (entry.disabled){
-      item.disabled = true;
-      item.setAttribute("aria-disabled", "true");
-    }
-    item._menuAction = entry.action;
-    const check = document.createElement("span");
-    check.className = "chk";
-    check.textContent = entry.checked ? "✓" : "";
-    const label = document.createElement("span");
-    label.textContent = entry.label;
-    const hint = document.createElement("span");
-    hint.className = "kbd";
-    hint.textContent = entry.hint || "";
-    item.append(check, label, hint);
-    item.addEventListener("click", () => activateMenuItem(item));
-    menu.appendChild(item);
-  });
+  const populate = () => {
+    menu.replaceChildren();
+    const entries = definition.build();
+    if (!Array.isArray(entries)) throw new Error("A menu build function must return an array.");
+    entries.forEach(entry => {
+      if (!entry || typeof entry !== "object") throw new Error("A menu entry must be an object.");
+      if (entry.heading){
+        if (typeof entry.heading !== "string") throw new Error("A menu heading must be a string.");
+        const heading = document.createElement("div");
+        heading.className = "dd-heading";
+        heading.setAttribute("role", "presentation");
+        heading.textContent = entry.heading;
+        menu.appendChild(heading);
+        return;
+      }
+      if (entry.separator){
+        const separator = document.createElement("div");
+        separator.className = "dd-sep";
+        separator.setAttribute("role", "separator");
+        menu.appendChild(separator);
+        return;
+      }
+      if (typeof entry.label !== "string") throw new Error("A menu item needs a string label.");
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "dd-item";
+      item.dataset.menuItem = entry.id;
+      item.tabIndex = -1;
+      item.setAttribute("role", entry.checked === undefined ? "menuitem" : entry.radio ? "menuitemradio" : "menuitemcheckbox");
+      if (entry.checked !== undefined) item.setAttribute("aria-checked", String(!!entry.checked));
+      if (entry.title) item.title = entry.title;
+      if (entry.disabled){
+        item.disabled = true;
+        item.setAttribute("aria-disabled", "true");
+      }
+      item._menuAction = entry.action;
+      item._menuExtension = !!definition.extension;
+      const check = document.createElement("span");
+      check.className = "chk";
+      check.textContent = entry.checked ? "✓" : "";
+      const label = document.createElement("span");
+      label.textContent = entry.label;
+      const hint = document.createElement("span");
+      hint.className = "kbd";
+      hint.textContent = entry.hint || "";
+      item.append(check, label, hint);
+      item.addEventListener("click", () => activateMenuItem(item));
+      menu.appendChild(item);
+    });
+  };
+  if (!definition.extension){
+    populate();
+    return true;
+  }
+  try {
+    populate();
+    return true;
+  } catch (error) {
+    menu.replaceChildren();
+    reportExtensionError("extension_handler_failed", "Extension menu failed: " + (error && error.message ? error.message : String(error)));
+    return false;
+  }
 }
 function renderMenuBar(){
   // A rebuild replaces every button, so an open menu closes first.
@@ -1662,7 +1712,7 @@ function renderMenuBar(){
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", "menu-dropdown-" + definition.key);
-    const pos = definition.label.toLowerCase().indexOf(definition.mnemonic.toLowerCase());
+    const pos = definition.mnemonic ? definition.label.toLowerCase().indexOf(definition.mnemonic.toLowerCase()) : -1;
     button.innerHTML = pos === -1 ? esc(definition.label)
       : esc(definition.label.slice(0, pos)) + `<span class="mn">${esc(definition.label.charAt(pos))}</span>` + esc(definition.label.slice(pos + 1));
     const menu = document.createElement("div");
@@ -1686,7 +1736,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Alt" && plainAlt){ document.body.classList.add("show-mn"); return; }
   const handled = () => { e.preventDefault(); e.stopPropagation(); };
   if (e.altKey && plainAlt){
-    const index = menuDefinitions.findIndex(definition => definition.mnemonic.toLowerCase() === e.key.toLowerCase());
+    const index = menuDefinitions.findIndex(definition => definition.mnemonic && definition.mnemonic.toLowerCase() === e.key.toLowerCase());
     if (index !== -1 && !menusBlocked()){ handled(); openMenu(index, true); }
     return;
   }

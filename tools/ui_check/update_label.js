@@ -10,9 +10,7 @@ export default async function updateLabel(helpers) {
 
   const metrics = JSON.parse(await evaluate(
     "(() => {" +
-    " const at = menuDefinitions.findIndex(d => d.key === 'help');" +
-    " menuDefinitions.splice(at, 0, {key:'pro', label:'Pro', mnemonic:'P', build(){return [{id:'x', label:'X'}];}});" +
-    " renderMenuBar();" +
+    " SFL.addMenu({key:'pro', label:'Pro', mnemonic:'P', build(){return [{id:'x', label:'X'}];}});" +
     " UPDATE.result = {update:true, version:'10.10.10', current:'1.0.0'};" +
     " refreshUpdateIndicators();" +
     " const box = el => { const r = el.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width}; };" +
