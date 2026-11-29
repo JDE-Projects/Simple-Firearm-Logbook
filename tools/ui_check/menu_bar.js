@@ -200,7 +200,12 @@ export default async function menuBar(helpers) {
   await click("#menu-settings");
   await click('[data-menu-item="theme-dark"]');
   await waitFor("!document.body.classList.contains('light') && document.body.classList.contains('theme-dark')", 5000);
-  const savedDark = await evaluate("api().get_config()");
+  let savedDark = null;
+  for (let i = 0; i < 25; i += 1) {
+    savedDark = await evaluate("api().get_config()");
+    if (savedDark && savedDark.theme === "dark") break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   check("choosing Dark saves the theme", savedDark.theme === "dark", JSON.stringify(savedDark));
   check("the old theme button is gone", await evaluate("document.getElementById('theme' + '-btn') === null"), "");
 
