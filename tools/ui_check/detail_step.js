@@ -1,7 +1,8 @@
 // ui_drive detail-step scenario for Simple Firearm Logbook. The fixture plants
 // four owned firearms, including one NFA record, and one Sold firearm. Drives
 // the real detail-page Previous and Next buttons through the current list
-// order, disposition toggle, search, sort, and modal guard.
+// order, disposition toggle, search, sort, and modal guard, and checks the
+// buttons recheck when an extension filter changes and calls refreshList.
 //
 // Does not cover: the visual appearance of the controls, keyboard navigation,
 // lightbox behavior, or data changes made by the Edit dialog.
@@ -125,4 +126,25 @@ export default async function detailStep(helpers) {
   await waitFor("!document.getElementById('firearmModalScrim').classList.contains('open')", 5000);
   check("with the Edit modal open, clicking Next does not change the firearm", unchangedWithModal,
     `${beforeModalNext} -> ${await title()}`);
+
+  // i) An extension filter whose matches change while a firearm page is open.
+  // refreshList must recheck the Previous and Next buttons without reopening
+  // the page.
+  const stepButtonsShown = "document.getElementById('detailStepButtons').style.display !== 'none'";
+  await showList();
+  await evaluate(`window.__stepFilterIds = new Set([${fixture.ids.beretta}, ${fixture.ids.colt}]);
+    SFL.addFilter({key:"step-check", label:"Step check", match: f => window.__stepFilterIds.has(f.id)}); true`);
+  await click("#extensionFilterToggles label.show-disposed-toggle");
+  await waitFor(`document.querySelectorAll('#fwTableBody tr').length === 2`, 5000);
+  await open("beretta");
+  check("with two firearms in the extension filter, the Previous and Next buttons show",
+    await evaluate(stepButtonsShown), "hidden");
+  await evaluate(`window.__stepFilterIds.delete(${fixture.ids.colt}); SFL.refreshList(); true`);
+  const hiddenAfterShrink = await evaluate(`!(${stepButtonsShown})`);
+  check("after refreshList leaves one firearm in the filter, the buttons hide on the open page",
+    hiddenAfterShrink, String(hiddenAfterShrink));
+  await evaluate(`window.__stepFilterIds.add(${fixture.ids.colt}); SFL.refreshList(); true`);
+  const shownAfterGrow = await evaluate(stepButtonsShown);
+  check("after refreshList adds a firearm back to the filter, the buttons show on the open page",
+    shownAfterGrow, String(shownAfterGrow));
 }
