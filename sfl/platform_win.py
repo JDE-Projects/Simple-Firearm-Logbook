@@ -21,6 +21,33 @@ import time
 from sfl import config, prefs
 
 
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8)]
+
+
+def documents_folder():
+    """Return Windows' Documents known folder, with a conservative fallback."""
+    try:
+        documents = _GUID(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
+        value = ctypes.c_wchar_p()
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        if shell32.SHGetKnownFolderPath(ctypes.byref(documents), 0, None, ctypes.byref(value)) == 0:
+            try:
+                if value.value and os.path.isdir(value.value):
+                    return value.value
+            finally:
+                if value:
+                    ctypes.windll.ole32.CoTaskMemFree(value)
+    except Exception:  # noqa: BLE001 - the fallback is required when the shell API is unavailable.
+        fallback = os.path.expanduser("~/Documents")
+        return fallback if os.path.isdir(fallback) else ""
+    fallback = os.path.expanduser("~/Documents")
+    return fallback if os.path.isdir(fallback) else ""
+
+
 def _win32():
     u = ctypes.windll.user32
     u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]

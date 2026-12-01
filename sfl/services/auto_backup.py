@@ -10,13 +10,14 @@ import threading
 import time
 from dataclasses import dataclass
 
-from sfl import config, paths, storage
+from sfl import config, paths, prefs, storage
 from sfl.debug_log import describe_error
 from sfl.services import launch_backup, zip_restore_recovery
 
 BACKUP_LOCK = threading.RLock()
 BACKUP_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.db\Z", re.ASCII)
 LIST_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.json\Z", re.ASCII)
+DETAILS_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.details\Z", re.ASCII)
 TMP_FILENAME_RE = re.compile(r"^(?:SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.(?:db|json|details)|[0-9a-f]{64}(?:\.[a-z0-9]+)?)\.tmp\Z", re.ASCII)
 OBJECT_FILENAME_RE = re.compile(r"^[0-9a-f]{64}(?:\.[a-z0-9]+)?\Z", re.ASCII)
 OBJECT_RE = re.compile(r"^files/[0-9a-f]{64}(?:\.[a-z0-9]+)?\Z", re.ASCII)
@@ -26,6 +27,10 @@ REQUIRED_LIST_KEYS = {
 }
 BACKUP_KINDS = {"automatic", "before_restore", "before_upgrade", "requested"}
 LIST_TEMP_DIRNAME = ".list-tmp"
+FAILED_BACKUP_MESSAGE = "The last automatic backup couldn't be saved. The app will try again the next time it opens or closes."
+CLEANUP_PROBLEM_MESSAGE = "Old automatic backups couldn't be cleaned up, so they may be using extra space."
+DELETE_PROBLEM_MESSAGE = "Some automatic backups couldn't be deleted."
+DELETE_ERROR = "Some automatic backups couldn't be deleted. The app will try again during its next cleanup."
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,45 @@ class BackupResult:
 
 _extension_data_provider = None
 _extension_data_restorer = None
+
+
+def record_problem(message, log):
+    """Remember a backup issue without letting settings trouble disrupt backups."""
+    try:
+        saved = prefs.load_prefs(log)
+        saved["backup_problem"] = {
+            "message": message,
+            "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        if not prefs.save_prefs(saved, log):
+            log("Automatic backup problem could not be saved to settings")
+    except Exception as error:  # noqa: BLE001 - backup reporting must never escape
+        log(f"Automatic backup problem could not be saved ({describe_error(error)})")
+
+
+def clear_problem(log):
+    """Clear a remembered backup issue, best effort."""
+    try:
+        saved = prefs.load_prefs(log)
+        if "backup_problem" not in saved:
+            return
+        saved.pop("backup_problem", None)
+        if not prefs.save_prefs(saved, log):
+            log("Automatic backup problem could not be cleared from settings")
+    except Exception as error:  # noqa: BLE001 - backup reporting must never escape
+        log(f"Automatic backup problem could not be cleared ({describe_error(error)})")
+
+
+def read_problem(log):
+    """Return a well-formed remembered backup issue, if one is present."""
+    try:
+        problem = prefs.load_prefs(log).get("backup_problem")
+        if (isinstance(problem, dict) and isinstance(problem.get("message"), str)
+                and isinstance(problem.get("at"), str)):
+            return {"message": problem["message"], "at": problem["at"]}
+    except Exception as error:  # noqa: BLE001 - a status read must never escape
+        log(f"Automatic backup problem could not be read ({describe_error(error)})")
+    return None
 
 
 def set_extension_data_provider(callable_or_none) -> None:
@@ -202,6 +246,12 @@ def _same_files(references, previous):
                for name, size, mtime in present)
 
 
+def has_backup(data_folder, log):
+    """Whether at least one committed automatic backup exists."""
+    with BACKUP_LOCK:
+        return _latest_list(_folder(data_folder), log) is not None
+
+
 def has_changes(conn, data_folder, log):
     """Whether the live records or referenced files differ from the newest backup."""
     with BACKUP_LOCK:
@@ -247,7 +297,10 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             records_hash = _snapshot_hash(conn)
             latest = _latest_list(folder, log)
             if not force and latest and not has_changes(conn, data_folder, log):
-                return BackupResult(True, "skipped_unchanged", "backup unchanged", tuple(warnings))
+                result = BackupResult(True, "skipped_unchanged", "backup unchanged", tuple(warnings))
+                if result.warnings:
+                    record_problem(CLEANUP_PROBLEM_MESSAGE, log)
+                return result
             extension_data = None
             if _extension_data_provider is not None:
                 supplied = _extension_data_provider()
@@ -321,10 +374,18 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             os.replace(temporary_list, os.path.join(folder, _list_name(name)))
             cleanup_result = cleanup(data_folder, log, set(protected) | {name})
             warnings += list(cleanup_result.warnings)
-            return BackupResult(True, "saved", "backup saved", tuple(warnings), name)
+            if cleanup_result.status != "cleaned" and cleanup_result.detail not in warnings:
+                warnings.append(cleanup_result.detail)
+            result = BackupResult(True, "saved", "backup saved", tuple(warnings), name)
+            if result.warnings:
+                record_problem(CLEANUP_PROBLEM_MESSAGE, log)
+            else:
+                clear_problem(log)
+            return result
         except Exception as error:  # noqa: BLE001 - a backup failure must not escape
             detail = f"Automatic backup could not be saved ({describe_error(error)})"
             log(detail)
+            record_problem(FAILED_BACKUP_MESSAGE, log)
             return BackupResult(False, "failed", detail, tuple(warnings))
 
 
@@ -487,3 +548,57 @@ def list_backups(data_folder):
         except Exception:  # noqa: BLE001 - unreadable lists remain visible
             listed.append({"name": db_name, "unreadable": True})
     return sorted(listed, key=lambda item: item.get("created_at", ""), reverse=True)
+
+
+def delete_all(data_folder, log):
+    """Remove automatic-backup artifacts while leaving user files and folders alone."""
+    with BACKUP_LOCK:
+        recovery_path = zip_restore_recovery.record_path(str(data_folder))
+        if os.path.exists(recovery_path):
+            return {"ok": False, "error": "A restore is still finishing. Restart the app, then try again."}
+
+        folder = _folder(data_folder)
+        files = _files_folder(folder)
+        list_temporary = os.path.join(folder, LIST_TEMP_DIRNAME)
+        lists, remainder = [], []
+
+        def add_matches(directory, matcher, destination):
+            if not os.path.isdir(directory):
+                return
+            for name in os.listdir(directory):
+                path = os.path.join(directory, name)
+                if matcher(name) and os.path.isfile(path):
+                    destination.append(path)
+
+        try:
+            add_matches(folder, LIST_FILENAME_RE.fullmatch, lists)
+            add_matches(folder, lambda name: bool(
+                BACKUP_FILENAME_RE.fullmatch(name) or DETAILS_FILENAME_RE.fullmatch(name)
+                or TMP_FILENAME_RE.fullmatch(name) or launch_backup.BACKUP_FILENAME_RE.fullmatch(name)
+                or launch_backup.BACKUP_TMP_FILENAME_RE.fullmatch(name)
+            ), remainder)
+            add_matches(files, lambda name: bool(OBJECT_FILENAME_RE.fullmatch(name) or TMP_FILENAME_RE.fullmatch(name)), remainder)
+            if os.path.isdir(list_temporary):
+                for name in os.listdir(list_temporary):
+                    path = os.path.join(list_temporary, name)
+                    if os.path.isfile(path):
+                        remainder.append(path)
+        except Exception as error:  # noqa: BLE001 - a failed scan must be reported, not half-run
+            log(f"Automatic backup deletion could not scan files ({describe_error(error)})")
+            record_problem(DELETE_PROBLEM_MESSAGE, log)
+            return {"ok": False, "deleted": 0, "failed": 0, "error": DELETE_ERROR}
+
+        deleted = failed = 0
+        for path in lists + remainder:
+            try:
+                os.remove(path)
+                deleted += 1
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                failed += 1
+                log(f"Automatic backup deletion failed ({describe_error(error)})")
+        if failed:
+            record_problem(DELETE_PROBLEM_MESSAGE, log)
+            return {"ok": False, "deleted": deleted, "failed": failed, "error": DELETE_ERROR}
+        return {"ok": True, "deleted": deleted, "failed": 0}

@@ -263,6 +263,7 @@ def test_13b_close_handler_never_runs_page_script_on_its_own_thread(monkeypatch)
 
 def test_14_close_unchanged_allows_close_without_overlay_or_backup(monkeypatch):
     window, api = _Window(), FakeApi()
+    monkeypatch.setattr(auto_backup, "has_backup", lambda *args: True)
     monkeypatch.setattr(auto_backup, "has_changes", lambda *args: False)
     monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("backup ran")))
     monkeypatch.setattr(launcher.platform_win, "_save_geometry", lambda *args: None)

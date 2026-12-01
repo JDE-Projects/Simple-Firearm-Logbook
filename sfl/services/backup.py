@@ -3,19 +3,18 @@ and document file it references. Separate from Export (sfl.services.export),
 which produces share/print output, not a restorable copy. create_backup runs
 the native Save dialog; _write_backup_zip does the actual work and has no
 window dependency, so it can be tested directly."""
-import datetime
 import base64
+import datetime
 import json
 import os
 import zipfile
 
 import webview
 
-from sfl import config, paths
-from sfl import storage
+from sfl import config, paths, platform_win, prefs, storage
 from sfl.debug_log import describe_error
-from sfl.utils import copy_stream
 from sfl.services import auto_backup
+from sfl.utils import copy_stream
 
 
 def create_backup(conn, window, log):
@@ -24,8 +23,11 @@ def create_backup(conn, window, log):
     try:
         stamp = datetime.datetime.now().strftime("%m%d%Y_%H%M")
         default_name = f"SFL_Backup_{stamp}.zip"
+        saved = prefs.load_prefs(log)
+        last_folder = saved.get("last_backup_folder")
+        directory = last_folder if isinstance(last_folder, str) and os.path.isdir(last_folder) else platform_win.documents_folder()
         result = window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename=default_name, file_types=("ZIP Files (*.zip)",)
+            webview.FileDialog.SAVE, save_filename=default_name, file_types=("ZIP Files (*.zip)",), directory=directory
         )
         if not result:
             return {"ok": True, "cancelled": True}
@@ -34,8 +36,19 @@ def create_backup(conn, window, log):
             return {"ok": True, "cancelled": True}
         if not path.lower().endswith(".zip"):
             path += ".zip"
+        path = os.path.abspath(path)
         outcome = _write_backup_zip(conn, path, log)
         outcome["path"] = path
+        if outcome.get("ok"):
+            saved = prefs.load_prefs(log)
+            saved["last_manual_backup"] = {
+                "path": path,
+                "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            }
+            saved["last_backup_folder"] = os.path.dirname(path)
+            if not prefs.save_prefs(saved, log):
+                outcome["warning"] = "Your backup was saved, but the app couldn't record where it was saved."
+                log("Manual backup location could not be saved")
         return outcome
     except Exception as e:
         log(f"create_backup failed ({describe_error(e)})")

@@ -73,7 +73,9 @@ def _make_close_handler(win, api, folder, description):
         if close_state["running"]:
             return False
         try:
-            if not auto_backup.has_changes(api._conn, folder, api._log):
+            # With no committed backup there is nothing to compare against,
+            # so close always takes one.
+            if auto_backup.has_backup(folder, api._log) and not auto_backup.has_changes(api._conn, folder, api._log):
                 return True
         except Exception as error:  # noqa: BLE001 - the worker records a normal backup failure.
             api._log(f"Close backup change check failed ({describe_error(error)})")
@@ -94,6 +96,7 @@ def _make_close_handler(win, api, folder, description):
                     api._log(f"Close backup failed: {result.detail}")
             except Exception as error:  # noqa: BLE001 - a close must never be trapped by backup trouble.
                 api._log(f"Close backup failed ({describe_error(error)})")
+                auto_backup.record_problem(auto_backup.FAILED_BACKUP_MESSAGE, api._log)
             finally:
                 close_state["allowed"] = True
                 try:

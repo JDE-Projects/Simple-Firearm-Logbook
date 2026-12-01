@@ -9,11 +9,11 @@ import threading
 import urllib.parse
 import uuid
 
-from sfl import config, db, paths, platform_win
+from sfl import config, db, paths, platform_win, prefs
 from sfl.debug_log import DebugLog, describe_error
-from sfl.services import attachments as attachments_service
 from sfl.services import app_window as app_window_service
-from sfl.services import auto_backup
+from sfl.services import attachments as attachments_service
+from sfl.services import auto_backup, launch_backup, zip_restore_recovery
 from sfl.services import backup as backup_service
 from sfl.services import export as export_service
 from sfl.services import extension as extension_service
@@ -23,7 +23,6 @@ from sfl.services import photos as photos_service
 from sfl.services import readme as readme_service
 from sfl.services import restore as restore_service
 from sfl.services import settings as settings_service
-from sfl.services import zip_restore_recovery
 from sfl.utils import _redact_username
 
 # The only names the page may write to the debug log. Anything else is logged
@@ -373,6 +372,67 @@ class Api:
             self._conn, data_folder, schema_version, self._log, kind="requested"
         )
         return {"ok": result.ok, "status": result.status, "detail": result.detail, "warnings": list(result.warnings)}
+
+    def get_backups_summary(self):
+        try:
+            data_folder = paths.app_dir()
+            saved = prefs.load_prefs(self._log)
+            manual = saved.get("last_manual_backup")
+            if not (isinstance(manual, dict) and isinstance(manual.get("path"), str)
+                    and isinstance(manual.get("created_at"), str)):
+                manual = None
+            else:
+                manual = {"path": manual["path"], "created_at": manual["created_at"],
+                          "exists": os.path.isfile(manual["path"])}
+            backups = auto_backup.list_backups(data_folder)
+            folder = os.path.join(data_folder, config.BACKUPS_DIRNAME)
+            total = 0
+            matches = ((folder, lambda name: bool(auto_backup.BACKUP_FILENAME_RE.fullmatch(name)
+                       or auto_backup.LIST_FILENAME_RE.fullmatch(name) or auto_backup.DETAILS_FILENAME_RE.fullmatch(name)
+                       or launch_backup.BACKUP_FILENAME_RE.fullmatch(name))),
+                       (os.path.join(folder, "files"), auto_backup.OBJECT_FILENAME_RE.fullmatch))
+            for directory, matcher in matches:
+                if os.path.isdir(directory):
+                    for name in os.listdir(directory):
+                        if matcher(name):
+                            try:
+                                total += os.path.getsize(os.path.join(directory, name))
+                            except FileNotFoundError:
+                                pass
+            return {"manual": manual,
+                    "automatic": {"last_created_at": backups[0].get("created_at") if backups else None,
+                                  "count": len(backups), "bytes": total},
+                    "problem": auto_backup.read_problem(self._log)}
+        except Exception as error:  # noqa: BLE001 - status must always be safe for the window
+            self._log(f"Backup details could not be read ({describe_error(error)})")
+            return {"ok": False, "error": "Couldn't read the backup details."}
+
+    def list_automatic_backups(self):
+        try:
+            return auto_backup.list_backups(paths.app_dir())
+        except Exception as error:  # noqa: BLE001 - status must always be safe for the window
+            self._log(f"Backup details could not be read ({describe_error(error)})")
+            return {"ok": False, "error": "Couldn't read the backup details."}
+
+    def delete_all_automatic_backups(self):
+        if self._restore_staging:
+            return {"ok": False, "error": "Finish or cancel the restore first."}
+        return auto_backup.delete_all(paths.app_dir(), self._log)
+
+    def take_automatic_backup_now(self):
+        data_folder = paths.app_dir()
+        schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
+        try:
+            result = auto_backup.create_backup(self._conn, data_folder, schema_version, self._log,
+                                               kind="automatic", force=True)
+            if result.ok and auto_backup.check_backup_set(data_folder, result.name, schema_version).ok:
+                return {"ok": True}
+            self._log(f"Automatic backup now failed: {result.detail}")
+            if result.ok:
+                auto_backup.record_problem(auto_backup.FAILED_BACKUP_MESSAGE, self._log)
+        except Exception as error:  # noqa: BLE001 - window action must not escape
+            self._log(f"Automatic backup now failed ({describe_error(error)})")
+        return {"ok": False, "error": "Couldn't take a new automatic backup. Your logbook is unchanged."}
 
     # --- restore ----------------------------------------------------------------
     def restore_pick(self):
