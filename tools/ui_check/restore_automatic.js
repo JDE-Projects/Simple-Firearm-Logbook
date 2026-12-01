@@ -1,6 +1,5 @@
-// ui_drive automatic-restore scenario. The automatic-backup list arrives in a
-// later phase, so this stages the fixture's known backup through the existing
-// bridge before exercising the ordinary restore preview and commit.
+// ui_drive automatic-restore scenario. Picks the fixture's backup from the
+// automatic-backup list, then exercises the ordinary restore preview and commit.
 
 export default async function restoreAutomatic(helpers) {
   const { click, evaluate, waitFor, check, screenshot, fixture } = helpers;
@@ -11,19 +10,34 @@ export default async function restoreAutomatic(helpers) {
   await click("#menu-file");
   await click('[data-menu-item="restore"]');
   await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
-  const staged = JSON.parse(await evaluate(`api().restore_stage_automatic(${JSON.stringify(fixture.backup_name)}).then(async r => {
-    if (r.ok) {
-      RESTORE.staging = r.staging;
-      RESTORE.preview = r;
-      await renderRestorePreviewStep();
-    }
-    return JSON.stringify(r);
-  })`));
-  check("the automatic backup stages for preview", staged.ok === true, JSON.stringify(staged));
+  const row = `[data-backup-name="${fixture.backup_name}"]`;
+  await waitFor(`document.querySelector(${JSON.stringify(row)}) !== null`, 5000);
+  const listView = await evaluate(`({heading: document.getElementById('restoreListHeading').style.display, detail: document.querySelector(${JSON.stringify(row)} + ' .backup-row-detail').textContent})`);
+  check("the list shows its heading and singular counts", listView.heading === "" && listView.detail === "1 firearm, 1 photo, 1 document", JSON.stringify(listView));
+  await click(row);
+  const staged = await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000)
+    .then(() => true, () => false);
+  check("the automatic backup stages for preview", staged,
+    await evaluate("document.getElementById('restore-err').textContent"));
+  const confirmation = await evaluate("({title: document.getElementById('restoreModalTitle').textContent, message: document.getElementById('restoreModalMsg').textContent})");
+  check("the automatic confirmation names the chosen backup", confirmation.title === "Restore this backup?" && confirmation.message.includes("Automatic backup from"), JSON.stringify(confirmation));
   const summary = await evaluate("document.getElementById('restoreSummary').textContent");
   check("the preview shows one firearm, photo, and document",
-    summary.includes("1 firearm(s)") && summary.includes("1 photo(s)") && summary.includes("1 document(s)"), summary);
+    summary.includes("1 firearm, 1 photo, 1 document."), summary);
   await screenshot("restore-automatic-preview");
+
+  await click("#restoreCancelBtn");
+  await waitFor("document.getElementById('restoreAutomaticList').style.display === ''", 5000);
+  const afterBack = await evaluate(`({
+    title: document.getElementById('restoreModalTitle').textContent,
+    left: document.getElementById('restoreCancelBtn').textContent,
+    staging: RESTORE.staging,
+    preview: RESTORE.preview
+  })`);
+  check("Back returns to the list with Cancel and clears the staged restore state", afterBack.title === "Restore a backup" && afterBack.left === "Cancel" && afterBack.staging === null && afterBack.preview === null, JSON.stringify(afterBack));
+
+  await click(row);
+  await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000);
 
   await click("#restoreProceedBtn");
   const done = await waitFor("document.getElementById('restore-done-note').style.display === 'block'", 20000)

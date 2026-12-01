@@ -34,6 +34,11 @@
       "fixture": "tools/ui_check/fixture_restore_automatic.py",
       "timeout_s": 120
     },
+    "backups-window": {
+      "script": "tools/ui_check/backups_window.js",
+      "fixture": "tools/ui_check/fixture_backups_window.py",
+      "timeout_s": 120
+    },
     "csv-import": {
       "script": "tools/ui_check/csv_import.js",
       "fixture": "tools/ui_check/fixture_csv_import.py",

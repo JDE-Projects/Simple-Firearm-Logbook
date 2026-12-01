@@ -389,6 +389,29 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 
 /* ---- CSV import wizard ---- */
 .modal.xwide { width:780px; }
+/* Fits the app window: the sections scroll, the title and Close stay put. */
+.modal.backups-modal { max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
+.backups-modal #backupsDetails { overflow:auto; min-height:0; padding-right:4px; }
+.bk-section { border-top:1px solid var(--border); padding:16px 0 14px; }
+.bk-section:first-child { border-top:0; padding-top:8px; }
+.bk-heading { font-size:11px; font-weight:600; color:var(--text); text-transform:uppercase; letter-spacing:.06em; margin:0 0 6px; }
+.bk-explain { font-size:12.5px; color:var(--text-dim); line-height:1.5; margin:0 0 10px; }
+.bk-facts { display:grid; grid-template-columns:110px 1fr; gap:4px 12px; font-size:13px; margin:0 0 10px; }
+.bk-facts dt { color:var(--text-dim); }
+.bk-facts dd { margin:0; color:var(--text); }
+.bk-path { display:block; margin-top:3px; font-family:"JetBrains Mono", monospace; font-size:11.5px; color:var(--text); overflow-wrap:anywhere; }
+.bk-problem { font-size:12.5px; color:var(--amber); line-height:1.5; margin:0 0 10px; }
+.bk-action { display:flex; justify-content:flex-end; }
+.bk-action .btn { width:230px; }
+.backups-summary-view .bk-foot { border-top:1px solid var(--border); padding-top:14px; }
+#backupsSlot:empty { display:none; }
+.backups-automatic-list { max-height:34vh; overflow:auto; margin:0 0 12px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.backup-row { width:100%; display:block; text-align:left; padding:9px 11px; border:0; border-bottom:1px solid var(--border); background:transparent; color:var(--text); font:inherit; }
+.backup-row:last-child { border-bottom:0; }
+.backup-row:not(:disabled):hover { background:var(--panel-2); }
+.backup-row-title { display:block; font-size:12.5px; font-weight:600; }
+.backup-row-detail { display:block; margin-top:2px; font-size:11.5px; color:var(--text-dim); }
+.backup-row-status { color:var(--amber); }
 .import-note { font-size:11.5px; color:var(--text-dim); margin:-6px 0 14px; line-height:1.5; }
 .import-map-grid { max-height:50vh; overflow:auto; margin-bottom:6px; border:1px solid var(--border); border-radius:var(--radius-sm); }
 .import-map-row { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--border); }
@@ -937,6 +960,47 @@ input[type="radio"]:focus-visible,
     </div>
   </div>
 
+  <!-- backups modal -->
+  <div class="modal-scrim" id="backupsModalScrim">
+    <div class="modal wide backups-modal">
+      <h3>Backups</h3>
+      <div class="err" id="backups-err"></div>
+      <div id="backupsDetails">
+        <section class="bk-section" id="backupsSummary">
+          <p class="bk-heading">Automatic backups</p>
+          <p class="bk-explain">The app saves a copy of your logbook on its own each time it opens and closes. Anything you change or delete in your logbook can be restored from these backups. They go back about a month. To store a backup somewhere else, like another disk or removable storage, see the Saved copy section below.</p>
+          <dl class="bk-facts"><dt>Last backup</dt><dd id="backupsLastValue">None yet</dd><dt>Kept</dt><dd id="backupsKeptValue">0</dd></dl>
+          <p class="bk-problem" id="backupsProblem" style="display:none;"></p>
+          <div id="backupsDeleteLine" style="display:none;">
+            <p class="bk-explain">Deleting removes every automatic backup, so deleted records are gone for good.</p>
+            <div class="bk-action"><button class="btn danger" id="backupsDeleteBtn" type="button" onclick="showDeleteAutomaticBackupsConfirm()">Delete automatic backups…</button></div>
+          </div>
+        </section>
+        <section class="bk-section">
+          <p class="bk-heading">Saved copy</p>
+          <p class="bk-explain">Save your whole logbook as one zip file, to keep on another drive or to move to a new computer.</p>
+          <dl class="bk-facts"><dt>Last saved</dt><dd id="backupsManualValue">Not saved yet</dd></dl>
+          <div class="bk-action"><button class="btn" id="backupsManualBtn" onclick="runManualBackupFromBackups()">Save a backup…</button></div>
+        </section>
+        <div id="backupsSlot"></div>
+        <section class="bk-section">
+          <p class="bk-heading">Restore</p>
+          <p class="bk-explain">Replace your logbook with an automatic backup or a saved zip. Your current logbook is backed up first.</p>
+          <div class="bk-action"><button class="btn" id="backupsRestoreBtn" onclick="openRestoreFromBackups()">Restore a backup…</button></div>
+        </section>
+      </div>
+      <div class="m-msg" id="backupsDeleteConfirm" style="display:none;">Delete all automatic backups? This can't be undone. Your logbook itself isn't changed.</div>
+      <div class="m-msg" id="backupsDeletedOffer" style="display:none;">Automatic backups deleted. Take a new automatic backup now?</div>
+      <div class="m-foot bk-foot">
+        <button class="btn" id="backupsCloseBtn" onclick="closeBackupsModal()">Close</button>
+        <button class="btn" id="backupsDeleteCancelBtn" style="display:none;" onclick="cancelDeleteAutomaticBackups()">Cancel</button>
+        <button class="btn danger" id="backupsDeleteConfirmBtn" style="display:none;" onclick="deleteAllAutomaticBackups()">Delete all</button>
+        <button class="btn" id="backupsNotNowBtn" style="display:none;" onclick="finishAutomaticBackupOffer()">Not now</button>
+        <button class="btn primary" id="backupsTakeNowBtn" style="display:none;" onclick="takeAutomaticBackupNow()">Back up now</button>
+      </div>
+    </div>
+  </div>
+
   <!-- backup result modal -->
   <div class="modal-scrim" id="backupResultModalScrim">
     <div class="modal">
@@ -992,9 +1056,12 @@ input[type="radio"]:focus-visible,
   <!-- restore wizard modal -->
   <div class="modal-scrim" id="restoreModalScrim">
     <div class="modal xwide">
-      <h3 id="restoreModalTitle">Restore from backup</h3>
-      <div class="m-msg" id="restoreModalMsg">Choose a backup zip made with File &gt; Back up logbook. This replaces your entire current logbook, so review the preview before confirming.</div>
+      <!-- Title and message are set by showRestoreListStep and the later steps. -->
+      <h3 id="restoreModalTitle"></h3>
+      <div class="m-msg" id="restoreModalMsg"></div>
       <div class="err" id="restore-err"></div>
+      <p class="bk-heading" id="restoreListHeading" style="display:none;">Automatic backups</p>
+      <div class="backups-automatic-list" id="restoreAutomaticList" style="display:none;"></div>
 
       <div id="restorePreviewStep" style="display:none;">
         <div class="import-summary" id="restoreSummary"></div>
@@ -1008,7 +1075,7 @@ input[type="radio"]:focus-visible,
 
       <div class="m-foot">
         <button class="btn" id="restoreCancelBtn" onclick="closeRestoreModal()">Cancel</button>
-        <button class="btn primary" id="restorePickBtn" onclick="runRestorePick()">Choose backup file&hellip;</button>
+        <button class="btn primary" id="restorePickBtn" onclick="runRestorePick()">Choose a saved zip&hellip;</button>
         <button class="btn danger" id="restoreProceedBtn" style="display:none;" onclick="runRestoreProceed()">Restore this backup</button>
         <button class="btn primary" id="restoreOkBtn" style="display:none;" onclick="closeRestoreModal()">OK</button>
       </div>
@@ -1060,6 +1127,14 @@ input[type="radio"]:focus-visible,
 function $(id){ return document.getElementById(id); }
 function api(){ return window.pywebview && window.pywebview.api; }
 function esc(s){ return (s==null?"":String(s)).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function formatBackupDate(createdAt){
+  if (typeof createdAt !== "string" || !createdAt) return "unknown date";
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return "unknown date";
+  // Local time as "YYYY-MM-DD HH:MM", matching the app's other dates.
+  const pad = n => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 let toastTimer = null;
 function showToast(msg, info){
   const el = $("toast");
@@ -1148,6 +1223,7 @@ window.SFL = {
     toolbar: $("toolbarSlot"), detail: $("detailSlot"), firearmForm: $("firearmFormSlot"),
     disposition: $("dispositionSlot"), markOwned: $("markOwnedSlot"),
     deleteFirearm: $("deleteFirearmSlot"), restore: $("restoreSlot"), csvImport: $("csvImportSlot"),
+    backups: $("backupsSlot"),
     searchRow: $("searchRowSlot"),
   },
   on(eventName, handler){
@@ -1528,8 +1604,8 @@ async function withPageBusy(fn){
 const menuDefinitions = [
   {key:"file", label:"File", mnemonic:"F", build(){
     return [
-      {id:"backup", label:"Back up logbook…", title:"Save a complete, restorable copy of your logbook", action:runBackup},
-      {id:"restore", label:"Restore from backup…", title:"Replace this logbook with a backup", action:openRestoreFromMenu},
+      {id:"backup", label:"Backups", title:"View manual and automatic backups", action:openBackupsModal},
+      {id:"restore", label:"Restore a backup…", title:"Replace this logbook with a backup", action:openRestoreFromMenu},
       {separator:true},
       {id:"import", label:"Import from CSV…", action:openImportFromMenu},
       {id:"export", label:"Export all…", title:"A zip with a full report, a CSV, and photos", action:openExportFullModal},
@@ -1555,7 +1631,7 @@ const menuDefinitions = [
     }
     items.push(
       {id:"view-readme", label:"View README", action:viewReadme},
-      {id:"check-updates", label:"Check for updates…", action:openUpdateModalAndCheck},
+      {id:"check-updates", label:"Check for updates", action:openUpdateModalAndCheck},
       {separator:true},
       {id:"about", label:"About " + $("appTitle").textContent, action:openAboutModal},
     );
@@ -1617,7 +1693,7 @@ function activateMenuItem(item){
 // Restore and import replace or add to the list, so they start from it.
 async function openRestoreFromMenu(){
   if (currentFirearm) await showListView();
-  openRestoreModal();
+  await openRestoreModal();
 }
 async function openImportFromMenu(){
   if (currentFirearm) await showListView();
@@ -2655,6 +2731,116 @@ async function confirmDeleteFirearmNow(){
 const BACKUP_ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
 const BACKUP_ICON_WARN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>';
 
+function formatBackupSize(bytes){
+  const value = Number(bytes) || 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1){ size /= 1024; unit += 1; }
+  return `${size < 10 && unit ? size.toFixed(1) : Math.round(size)} ${units[unit]}`;
+}
+function setBackupsView(view){
+  $("backupsModalScrim").classList.toggle("backups-summary-view", view === "summary");
+  $("backupsDetails").style.display = view === "summary" ? "" : "none";
+  $("backupsDeleteConfirm").style.display = view === "confirm" ? "" : "none";
+  $("backupsDeletedOffer").style.display = view === "offer" ? "" : "none";
+  $("backupsCloseBtn").style.display = view === "summary" ? "" : "none";
+  $("backupsDeleteCancelBtn").style.display = view === "confirm" ? "" : "none";
+  $("backupsDeleteConfirmBtn").style.display = view === "confirm" ? "" : "none";
+  $("backupsNotNowBtn").style.display = view === "offer" ? "" : "none";
+  $("backupsTakeNowBtn").style.display = view === "offer" ? "" : "none";
+}
+async function refreshBackupsSummary(){
+  if (!api()) return false;
+  const errEl = $("backups-err");
+  errEl.textContent = "";
+  const r = await api().get_backups_summary();
+  if (!r || r.ok === false){
+    $("backupsProblem").style.display = "none";
+    $("backupsDeleteLine").style.display = "none";
+    errEl.textContent = (r && r.error) || "Couldn't read the backup details.";
+    return false;
+  }
+  const manual = r.manual || null;
+  const automatic = r.automatic || {};
+  const count = Number(automatic.count) || 0;
+  $("backupsLastValue").textContent = count ? formatBackupDate(automatic.last_created_at) : "None yet";
+  $("backupsKeptValue").textContent = count ? `${count}, using ${formatBackupSize(automatic.bytes)}` : "0";
+  const manualValue = $("backupsManualValue");
+  manualValue.replaceChildren();
+  if (!manual){
+    manualValue.textContent = "Not saved yet";
+  } else {
+    manualValue.append(document.createTextNode(formatBackupDate(manual.created_at)));
+    const path = document.createElement("span");
+    path.className = "bk-path";
+    path.textContent = manual.exists ? manual.path : `last saved to ${manual.path}`;
+    manualValue.append(path);
+  }
+  const problemEl = $("backupsProblem");
+  if (r.problem && r.problem.message){
+    problemEl.textContent = r.problem.message;
+    problemEl.style.display = "";
+  } else {
+    problemEl.textContent = "";
+    problemEl.style.display = "none";
+  }
+  $("backupsDeleteLine").style.display = count ? "" : "none";
+  return true;
+}
+async function openBackupsModal(){
+  setBackupsView("summary");
+  $("backupsModalScrim").classList.add("open");
+  await refreshBackupsSummary();
+}
+function closeBackupsModal(){
+  $("backupsModalScrim").classList.remove("open");
+}
+async function openRestoreFromBackups(){
+  closeBackupsModal();
+  await openRestoreFromMenu();
+}
+async function runManualBackupFromBackups(){
+  await withDialogButtonsDisabled("backupsModalScrim", async () => {
+    await runBackup();
+    await refreshBackupsSummary();
+  });
+}
+function showDeleteAutomaticBackupsConfirm(){
+  $("backups-err").textContent = "";
+  setBackupsView("confirm");
+}
+function cancelDeleteAutomaticBackups(){
+  setBackupsView("summary");
+}
+async function deleteAllAutomaticBackups(){
+  await withDialogButtonsDisabled("backupsModalScrim", async () => {
+    const r = await api().delete_all_automatic_backups();
+    if (!r || !r.ok){
+      // Some may be gone and a problem line recorded, so show the fresh summary first.
+      await refreshBackupsSummary();
+      setBackupsView("summary");
+      $("backups-err").textContent = (r && r.error) || "Couldn't delete automatic backups.";
+      return;
+    }
+    await refreshBackupsSummary();
+    setBackupsView("offer");
+  });
+}
+function finishAutomaticBackupOffer(){
+  setBackupsView("summary");
+}
+async function takeAutomaticBackupNow(){
+  await withDialogButtonsDisabled("backupsModalScrim", async () => {
+    const r = await api().take_automatic_backup_now();
+    if (!r || !r.ok){
+      $("backups-err").textContent = (r && r.error) || "Couldn't take a new automatic backup. Your logbook is unchanged.";
+      return;
+    }
+    await refreshBackupsSummary();
+    setBackupsView("summary");
+  });
+}
 function closeBackupResultModal(){
   $("backupResultModalScrim").classList.remove("open");
 }
@@ -2951,19 +3137,86 @@ async function runImportCommitNow(){
 // a commit happens, so the temp folder doesn't linger.
 let RESTORE = { staging: null, preview: null, committed: false };
 
-function openRestoreModal(){
-  RESTORE = { staging: null, preview: null, committed: false };
-  $("restoreModalTitle").textContent = "Restore from backup";
-  $("restoreModalMsg").textContent = "Choose a backup zip made with File > Back up logbook. This replaces your entire current logbook, so review the preview before confirming.";
-  $("restore-err").textContent = "";
+function automaticBackupLabel(kind){
+  return ({automatic:"Automatic", requested:"Automatic", before_restore:"Pre-restore", before_upgrade:"Pre-update"})[kind] || "Automatic";
+}
+function countLabel(n, word){
+  const count = Number(n) || 0;
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+function boldCountLabel(n, word){
+  const count = Number(n) || 0;
+  return `<b>${count}</b> ${word}${count === 1 ? "" : "s"}`;
+}
+function setRestoreListShown(shown){
+  $("restoreListHeading").style.display = shown ? "" : "none";
+  $("restoreAutomaticList").style.display = shown ? "" : "none";
+}
+function automaticBackupRow(item){
+  const label = automaticBackupLabel(item.kind);
+  const date = formatBackupDate(item.created_at);
+  if (item.earlier_password || item.unreadable){
+    const status = item.earlier_password ? "Made with an earlier password" : "Can't be read";
+    return `<button class="backup-row" type="button" disabled><span class="backup-row-title">${esc(label)}, ${esc(date)}</span><span class="backup-row-detail backup-row-status">${status}</span></button>`;
+  }
+  const counts = item.counts || {};
+  return `<button class="backup-row" type="button" data-backup-name="${esc(item.name)}" data-backup-kind="${esc(item.kind)}" onclick="runRestoreAutomatic(this.dataset.backupName, this.dataset.backupKind)"><span class="backup-row-title">${esc(label)}, ${esc(date)}</span><span class="backup-row-detail">${countLabel(counts.firearms, "firearm")}, ${countLabel(counts.photos, "photo")}, ${countLabel(counts.attachments, "document")}</span></button>`;
+}
+async function loadAutomaticRestoreList(){
+  if (!api()) return;
+  const listEl = $("restoreAutomaticList");
+  const errEl = $("restore-err");
+  setRestoreListShown(false);
+  listEl.replaceChildren();
+  const r = await api().list_automatic_backups();
+  if (!r || r.ok === false){
+    errEl.textContent = (r && r.error) || "Couldn't read the automatic backups.";
+    return;
+  }
+  if (!r.length){
+    const empty = document.createElement("div");
+    empty.className = "backup-row-detail";
+    empty.textContent = "No automatic backups yet.";
+    listEl.appendChild(empty);
+  } else {
+    listEl.innerHTML = r.map(automaticBackupRow).join("");
+  }
+  setRestoreListShown(true);
+}
+async function runRestoreAutomatic(name, kind){
+  if (!api()) return;
+  await withDialogButtonsDisabled("restoreModalScrim", async () => {
+    const errEl = $("restore-err");
+    errEl.textContent = "";
+    const r = await api().restore_stage_automatic(name);
+    if (!r || !r.ok){
+      errEl.textContent = (r && r.error) || "Couldn't read that backup.";
+      return;
+    }
+    RESTORE.staging = r.staging;
+    RESTORE.preview = {...r, kind};
+    await renderRestorePreviewStep();
+  });
+}
+function showRestoreListStep(){
+  $("restoreModalTitle").textContent = "Restore a backup";
+  $("restoreModalMsg").textContent = "Pick an automatic backup from the list, or choose a zip you saved yourself. Your current logbook is backed up first, so you can return to it from this list.";
   $("restorePreviewStep").style.display = "none";
   $("restore-done-note").style.display = "none";
   $("restoreCancelBtn").style.display = "";
   $("restoreCancelBtn").textContent = "Cancel";
+  $("restoreCancelBtn").setAttribute("onclick", "closeRestoreModal()");
   $("restorePickBtn").style.display = "";
   $("restoreProceedBtn").style.display = "none";
   $("restoreOkBtn").style.display = "none";
+}
+async function openRestoreModal(){
+  RESTORE = { staging: null, preview: null, committed: false };
+  showRestoreListStep();
+  $("restore-err").textContent = "";
+  setRestoreListShown(false);
   $("restoreModalScrim").classList.add("open");
+  await loadAutomaticRestoreList();
 }
 function closeRestoreModal(){
   $("restoreModalScrim").classList.remove("open");
@@ -2980,20 +3233,32 @@ async function runRestorePick(){
   if (!r.ok){ errEl.textContent = r.error || "Couldn't read that backup file."; return; }
   if (r.cancelled) return;
   RESTORE.staging = r.staging;
-  RESTORE.preview = r;
+  RESTORE.preview = {...r, kind:"zip"};
   await renderRestorePreviewStep();
+}
+
+async function restoreGoBack(){
+  if (RESTORE.staging && api()) await api().restore_cancel();
+  RESTORE.staging = null;
+  RESTORE.preview = null;
+  RESTORE.committed = false;
+  $("restore-err").textContent = "";
+  showRestoreListStep();
+  await loadAutomaticRestoreList();
 }
 
 async function renderRestorePreviewStep(){
   const p = RESTORE.preview;
-  $("restoreModalTitle").textContent = "Preview and confirm";
-  $("restoreModalMsg").textContent = "Nothing is changed yet.";
+  $("restoreModalTitle").textContent = "Restore this backup?";
+  const question = p.kind === "zip"
+    ? `Restore the backup file ${p.file_name || "you chose"}?`
+    : `Restore the ${automaticBackupLabel(p.kind)} backup from ${formatBackupDate(p.created_at)}?`;
+  $("restoreModalMsg").textContent = `${question} This replaces your whole current logbook. Nothing is changed until you confirm. Your current logbook is saved as a Pre-restore backup first, so you can undo this from File > Restore a backup…`;
   const c = p.counts || {};
-  // created_at is "YYYY-MM-DDTHH:MM:SS"; show "YYYY-MM-DD HH:MM" to match the app's other dates.
-  const made = (p.created_at || "").replace("T", " ").slice(0, 16);
+  const made = formatBackupDate(p.created_at);
   $("restoreSummary").innerHTML =
     `Backup made <b>${esc(made || "unknown date")}</b> with app version <b>${esc(p.app_version || "unknown")}</b>.<br>` +
-    `<b>${c.firearms||0}</b> firearm(s), <b>${c.photos||0}</b> photo(s), <b>${c.attachments||0}</b> document(s).`;
+    `${boldCountLabel(c.firearms, "firearm")}, ${boldCountLabel(c.photos, "photo")}, ${boldCountLabel(c.attachments, "document")}.`;
 
   const blockedEl = $("restoreBlockedNote");
   if (p.blocked){
@@ -3020,6 +3285,10 @@ async function renderRestorePreviewStep(){
   }
 
   $("restorePreviewStep").style.display = "";
+  setRestoreListShown(false);
+  $("restoreCancelBtn").style.display = "";
+  $("restoreCancelBtn").textContent = "Back";
+  $("restoreCancelBtn").setAttribute("onclick", "restoreGoBack()");
   $("restorePickBtn").style.display = "none";
   $("restoreProceedBtn").style.display = "";
   $("restoreProceedBtn").disabled = !!p.blocked;
@@ -3062,7 +3331,8 @@ async function doRestoreCommit(){
   $("restoreModalMsg").textContent = "";
   $("restorePreviewStep").style.display = "none";
   const note = $("restore-done-note");
-  note.textContent = `Restored ${c.firearms||0} firearm(s), ${c.photos||0} photo(s), ${c.attachments||0} document(s).`;
+  note.textContent = `Restored ${countLabel(c.firearms, "firearm")}, ${countLabel(c.photos, "photo")}, ${countLabel(c.attachments, "document")}.`;
+  note.append(document.createElement("br"), "Your previous logbook was saved as a Pre-restore backup. To undo this restore, pick it from File > Restore a backup…");
   if (r.extension_warning) note.innerHTML += `<br>${esc(r.extension_warning)}`;
   note.style.display = "block";
   $("restoreCancelBtn").style.display = "none";

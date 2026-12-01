@@ -28,8 +28,11 @@ export default async function restore(helpers) {
     .then(() => true).catch(() => false);
   check("choosing the backup opens its preview", previewShown,
     await evaluate("document.getElementById('restore-err').textContent"));
+  const confirmation = await evaluate("({title: document.getElementById('restoreModalTitle').textContent, message: document.getElementById('restoreModalMsg').textContent})");
+  check("the zip confirmation names the selected file", confirmation.title === "Restore this backup?" && confirmation.message.includes("backup file ui-check-backup.zip"), JSON.stringify(confirmation));
+  check("the confirmation says a Pre-restore backup is taken first", confirmation.message.includes("saved as a Pre-restore backup first"), confirmation.message);
   const summary = await evaluate("document.getElementById('restoreSummary').textContent");
-  check("the preview counts the backup's one firearm", summary.includes("1 firearm(s)"), summary);
+  check("the preview counts the backup's one firearm", summary.includes("1 firearm,"), summary);
   check("the preview shows the backup date as YYYY-MM-DD HH:MM",
     /Backup made \d{4}-\d{2}-\d{2} \d{2}:\d{2} with/.test(summary), summary);
   await screenshot("restore-preview");
@@ -40,6 +43,7 @@ export default async function restore(helpers) {
     .then(() => true).catch(() => false);
   const doneText = await evaluate("document.getElementById('restore-done-note').textContent || document.getElementById('restore-err').textContent");
   check("the restore completes", done, doneText);
+  check("the done note says how to undo with the Pre-restore backup", doneText.includes("saved as a Pre-restore backup") && doneText.includes("File > Restore a backup"), doneText);
   const toast = await evaluate("(() => { const t = document.getElementById('toast'); return t.style.display + '|' + t.textContent; })()");
   check("a successful restore shows no error banner", !toast.startsWith("block"), toast);
   await screenshot("restore-done");
@@ -49,4 +53,11 @@ export default async function restore(helpers) {
   const after = await makes();
   check("the logbook matches the backup after restoring",
     after.length === 1 && after[0] === "Smith & Wesson 686", JSON.stringify(after));
+
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
+  await waitFor("document.getElementById('restoreAutomaticList').style.display === ''", 5000);
+  const firstBackup = await evaluate("document.querySelector('#restoreAutomaticList .backup-row-title')?.textContent || ''");
+  check("the new Pre-restore backup is first in the list", firstBackup.startsWith("Pre-restore,"), firstBackup);
+  await evaluate("closeRestoreModal(); true");
 }
