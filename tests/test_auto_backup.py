@@ -51,8 +51,9 @@ def _name(number):
 
 def _write_list(folder, name, created_at, files=None):
     payload = {"format_version": 1, "created_at": created_at, "kind": "automatic", "app_version": "x",
-               "schema_version": 1, "records": {"name": name, "sha256": "0" * 64}, "files": files or [],
-               "missing": [], "counts": {"firearms": 0, "photos": 0, "attachments": 0}, "extension_data": None}
+               "schema_version": 1, "records": {"name": name, "snapshot_sha256": "0" * 64, "file_sha256": "0" * 64}, "files": files or [],
+               "details": {"name": name.replace(".db", ".details"), "size": 2}, "key_marker": ""}
+    (folder / payload["details"]["name"]).write_bytes(b"{}")
     (folder / name.replace(".db", ".json")).write_text(json.dumps(payload), encoding="utf-8")
     return payload
 
@@ -109,7 +110,8 @@ def test_5_missing_referenced_file_is_recorded(tmp_path):
     try:
         (tmp_path / photo).unlink()
         assert _save(conn, tmp_path).ok
-        assert _payload(_lists(tmp_path / "backups")[0])["missing"] == [photo]
+        details = json.loads((tmp_path / "backups" / _payload(_lists(tmp_path / "backups")[0])["details"]["name"]).read_text())
+        assert details["missing"] == [photo]
     finally:
         conn.close()
 
@@ -274,7 +276,7 @@ def test_17_check_rejects_path_outside_files(tmp_path):
         conn.close()
 
 
-def test_18_check_rejects_missing_or_wrong_size_object(tmp_path):
+def test_18_check_allows_missing_or_wrong_size_object_for_staging_warning(tmp_path):
     conn, _, _ = _setup(tmp_path)
     try:
         _save(conn, tmp_path)
@@ -282,9 +284,9 @@ def test_18_check_rejects_missing_or_wrong_size_object(tmp_path):
         payload = _payload(path)
         object_path = tmp_path / "backups" / payload["files"][0]["object"]
         object_path.write_bytes(b"wrong size")
-        assert not auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
+        assert auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
         object_path.unlink()
-        assert not auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
+        assert auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
     finally:
         conn.close()
 
@@ -294,7 +296,8 @@ def test_19_extension_data_round_trips_and_provider_failure_fails(tmp_path):
     try:
         auto_backup.set_extension_data_provider(lambda: b"extension")
         assert _save(conn, tmp_path).ok
-        assert _payload(_lists(tmp_path / "backups")[0])["extension_data"] == "ZXh0ZW5zaW9u"
+        details = json.loads((tmp_path / "backups" / _payload(_lists(tmp_path / "backups")[0])["details"]["name"]).read_text())
+        assert details["extension_data"] == "ZXh0ZW5zaW9u"
         auto_backup.set_extension_data_provider(lambda: (_ for _ in ()).throw(RuntimeError("no")))
         conn.execute("UPDATE firearms SET make='changed'")
         conn.commit()
@@ -310,9 +313,9 @@ def test_20_storage_record_hooks_are_used(tmp_path):
             self.calls.append("write")
             super().write_records_backup(conn, path)
 
-        def open_records_backup(self, path):
+        def open_records_backup(self, path, key_marker=None):
             self.calls.append("open")
-            return super().open_records_backup(path)
+            return super().open_records_backup(path, key_marker)
     conn, _, _ = _setup(tmp_path)
     try:
         hooked = Hooks()
@@ -328,3 +331,139 @@ def test_21_names_made_in_same_second_differ(tmp_path, monkeypatch):
     fixed = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     monkeypatch.setattr(auto_backup.datetime, "datetime", type("Fixed", (), {"now": staticmethod(lambda *_: fixed)}))
     assert auto_backup._new_name(folder) != auto_backup._new_name(folder)
+
+
+def test_1c_5_list_entries_record_their_source_table(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        payload = _payload(_lists(tmp_path / "backups")[0])
+        assert {entry["table"] for entry in payload["files"]} == {"photos", "attachments"}
+        payload["files"][0]["table"] = "other"
+        path = _lists(tmp_path / "backups")[0]
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        assert not auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
+    finally:
+        conn.close()
+
+
+def test_1c_6_check_rejects_a_details_name_that_does_not_match_the_backup(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        path = _lists(tmp_path / "backups")[0]
+        payload = _payload(path)
+        payload["details"]["name"] = "other.details"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        assert not auto_backup.check_backup_set(str(tmp_path), path.with_suffix(".db").name, config.SCHEMA_VERSION).ok
+    finally:
+        conn.close()
+
+
+def test_1c_7_list_marks_only_a_different_key_marker_as_earlier_password(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        payload = _payload(_lists(folder)[0])
+        (folder / payload["details"]["name"]).write_bytes(b"not json")
+        assert auto_backup.list_backups(str(tmp_path))[0]["unreadable"] is True
+        payload["key_marker"] = "old-password"
+        _lists(folder)[0].write_text(json.dumps(payload), encoding="utf-8")
+        assert auto_backup.list_backups(str(tmp_path))[0]["earlier_password"] is True
+    finally:
+        conn.close()
+
+
+def test_1c_8_cleanup_skips_when_a_restore_record_cannot_be_read(tmp_path):
+    folder = tmp_path / "backups"
+    files = folder / "files"
+    files.mkdir(parents=True)
+    object_path = files / ("a" * 64 + ".jpg")
+    object_path.write_bytes(b"keep")
+    from sfl.services import zip_restore_recovery
+
+    (tmp_path / zip_restore_recovery.RECORD_FILENAME).write_text("not json", encoding="utf-8")
+    logged = []
+    result = auto_backup.cleanup(str(tmp_path), logged.append)
+    assert result.status == "cleanup_skipped"
+    assert object_path.exists()
+    assert logged
+
+
+def test_1c_1_list_split_keeps_locked_details_out_of_json(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        auto_backup.set_extension_data_provider(lambda: b"extension")
+        saved = _save(conn, tmp_path)
+        folder = tmp_path / "backups"
+        payload = _payload(folder / auto_backup._list_name(saved.name))
+        assert (folder / saved.name).is_file()
+        assert (folder / auto_backup._details_name(saved.name)).is_file()
+        assert set(payload).isdisjoint({"counts", "missing", "extension_data"})
+    finally:
+        conn.close()
+
+
+def test_1c_2_locked_details_show_earlier_password_and_cleanup_prunes(tmp_path, monkeypatch):
+    class LockedDetails(storage.PlainFileStorage):
+        def backup_key_marker(self):
+            return "current"
+
+        def read_backup_details(self, path, key_marker):
+            if key_marker != "current":
+                raise ValueError("wrong key")
+            return super().read_backup_details(path, key_marker)
+
+    conn, _, _ = _setup(tmp_path)
+    try:
+        storage.install(LockedDetails())
+        saved = _save(conn, tmp_path)
+        folder = tmp_path / "backups"
+        path = folder / auto_backup._list_name(saved.name)
+        payload = _payload(path)
+        payload["key_marker"] = "old"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        assert auto_backup.list_backups(str(tmp_path)) == [{"name": saved.name, "created_at": payload["created_at"], "kind": "automatic", "earlier_password": True}]
+        monkeypatch.setattr(auto_backup, "select_kept", lambda *args: set())
+        assert auto_backup.cleanup(str(tmp_path), lambda _: None).ok
+        assert not path.exists()
+    finally:
+        conn.close()
+
+
+def test_1c_3_cleanup_removes_details_and_details_tmp(tmp_path, monkeypatch):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    name = _name(1)
+    _write_list(folder, name, "2020-01-01T00:00:00+00:00")
+    (folder / (auto_backup._details_name(name) + ".tmp")).write_bytes(b"leftover")
+    monkeypatch.setattr(auto_backup, "select_kept", lambda *args: set())
+    assert auto_backup.cleanup(str(tmp_path), lambda _: None).ok
+    assert not (folder / auto_backup._details_name(name)).exists()
+    assert not (folder / (auto_backup._details_name(name) + ".tmp")).exists()
+
+
+def test_1c_4_create_backup_preserves_protected_name(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        folder = tmp_path / "backups"
+        folder.mkdir()
+        protected = _name(1)
+        _write_list(folder, protected, "2020-01-01T00:00:00+00:00")
+        for number in range(2, 13):
+            _write_list(folder, _name(number), f"2020-01-{number:02d}T00:00:00+00:00")
+        monkeypatch.setattr(auto_backup, "_new_name", lambda _: _name(13))
+        assert _save(conn, tmp_path, force=True, protected={protected}).ok
+        assert (folder / auto_backup._list_name(protected)).exists()
+    finally:
+        conn.close()
+
+
+def test_1c_5_backup_result_reports_created_name(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        saved = _save(conn, tmp_path)
+        assert saved.name and (tmp_path / "backups" / saved.name).is_file()
+    finally:
+        conn.close()

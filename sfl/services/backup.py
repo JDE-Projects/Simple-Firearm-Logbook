@@ -4,6 +4,7 @@ which produces share/print output, not a restorable copy. create_backup runs
 the native Save dialog; _write_backup_zip does the actual work and has no
 window dependency, so it can be tested directly."""
 import datetime
+import base64
 import json
 import os
 import zipfile
@@ -14,6 +15,7 @@ from sfl import config, paths
 from sfl import storage
 from sfl.debug_log import describe_error
 from sfl.utils import copy_stream
+from sfl.services import auto_backup
 
 
 def create_backup(conn, window, log):
@@ -96,6 +98,12 @@ def _write_backup_zip(conn, dest_path, log):
                 "inventory": inventory,
                 "missing": missing,
             }
+            if auto_backup._extension_data_provider is not None:
+                supplied = auto_backup._extension_data_provider()
+                if supplied is not None:
+                    if not isinstance(supplied, bytes):
+                        raise TypeError("extension data provider must return bytes or None")
+                    manifest["extension_data"] = base64.b64encode(supplied).decode("ascii")
             zf.writestr("manifest.json", json.dumps(manifest, indent=2))
 
         log(f"Backup created: {counts['firearms']} firearm(s), {len(missing)} missing file(s)")

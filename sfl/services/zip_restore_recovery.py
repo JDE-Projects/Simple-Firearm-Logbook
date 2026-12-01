@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import uuid
 
 from sfl import config
 from sfl.debug_log import describe_error
@@ -51,7 +52,7 @@ def write_record(folder, record):
 
 def _valid_record(record):
     required = {"stage", "staging_name", "aside_name", "parts"}
-    if not isinstance(record, dict) or set(record) != required:
+    if not isinstance(record, dict) or not required.issubset(record):
         return False
     if record["stage"] not in {"prepared", "aborting", "rolled_back", "swapped"}:
         return False
@@ -96,7 +97,8 @@ def make_record(folder, staging_dir):
             "live": _exists_kind(_path(folder, filename), kind),
             "staged": _exists_kind(_path(staging_dir, filename), kind),
         }
-    return {"stage": "prepared", "staging_name": staging_name, "aside_name": aside_name, "parts": parts}
+    return {"stage": "prepared", "staging_name": staging_name, "aside_name": aside_name, "parts": parts,
+            "protected_backups": [], "restore_id": uuid.uuid4().hex, "extension_pending": False}
 
 
 def _delete(path):
@@ -165,7 +167,28 @@ def undo(folder, record):
 def complete_swapped(folder, record):
     if not _live_matches(folder, record, "staged"):
         return "mismatch"
+    if record.get("extension_pending"):
+        return "extension_pending"
     return "cleaned" if _cleanup(folder, record) else "cleanup_pending"
+
+
+def finish_extension_restore(folder, record, restorer, log):
+    """Apply pending extension bytes, durably clear the flag, then clean up."""
+    if not record.get("extension_pending"):
+        return complete_swapped(folder, record)
+    extension_path = _path(_path(folder, record["staging_name"]), ".sfl_extension_data")
+    try:
+        if restorer is None:
+            log("Restore extension data discarded: no restorer is installed")
+        else:
+            with open(extension_path, "rb") as file:
+                restorer(file.read(), record["restore_id"])
+    except Exception as error:  # noqa: BLE001 - the swapped logbook must remain in place.
+        log(f"Restore extension data is pending ({describe_error(error)})")
+        return "extension_pending"
+    completed = {**record, "extension_pending": False}
+    write_record(folder, completed)
+    return complete_swapped(folder, completed)
 
 
 def recover(folder, log):
@@ -192,7 +215,7 @@ def recover(folder, log):
     completion = complete_swapped(folder, record)
     if completion == "cleaned":
         return "finished"
-    return "cleanup_pending" if completion == "cleanup_pending" else "stopped"
+    return completion if completion in {"cleanup_pending", "extension_pending"} else "stopped"
 
 
 def _remove_unrecorded(folder, log):

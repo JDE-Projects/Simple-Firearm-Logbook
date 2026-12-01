@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import urllib.parse
+import uuid
 
 from sfl import config, db, paths, platform_win
 from sfl.debug_log import DebugLog, describe_error
@@ -22,6 +23,7 @@ from sfl.services import photos as photos_service
 from sfl.services import readme as readme_service
 from sfl.services import restore as restore_service
 from sfl.services import settings as settings_service
+from sfl.services import zip_restore_recovery
 from sfl.utils import _redact_username
 
 # The only names the page may write to the debug log. Anything else is logged
@@ -74,6 +76,7 @@ class Api:
         )
         self._restore_staging = None
         self._restore_running = False
+        self._restore_automatic_name = None
         self._app_description = None
 
     def set_window(self, w):
@@ -381,6 +384,24 @@ class Api:
         result = restore_service.restore_pick(self._window, self._log, schema_version)
         if result.get("ok") and result.get("staging"):
             self._restore_staging = result["staging"]
+            self._restore_automatic_name = None
+            self.prepare_staged_restore(result, "zip")
+        return result
+
+    def prepare_staged_restore(self, preview, source):
+        """Let an extension prepare the staged copy before the restore swap."""
+
+    def restore_stage_automatic(self, name):
+        """Stage a named automatic backup for the existing restore commit."""
+        schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
+        staging = os.path.join(paths.app_dir(), f".sfl_zip_restore_stage-{uuid.uuid4().hex[:8]}")
+        result = restore_service.stage_automatic_backup(paths.app_dir(), name, staging, self._log, schema_version)
+        if result.get("ok") and result.get("staging"):
+            self._restore_staging = staging
+            self._restore_automatic_name = name
+            self.prepare_staged_restore(result, "automatic")
+        else:
+            restore_service.discard_staging(staging, self._log)
         return result
 
     def restore_commit(self, extension_data=None):
@@ -394,8 +415,25 @@ class Api:
         self._restore_running = True
         try:
             with auto_backup.BACKUP_LOCK:
+                if os.path.exists(zip_restore_recovery.record_path(paths.app_dir())):
+                    error = "A previous restore is still finishing. Restart the app, then try again."
+                    self._log(f"restore_commit: {error}")
+                    return {"ok": False, "error": error}
+                schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
+                backup_failed = {"ok": False, "error": "Couldn't back up your current logbook first, so the restore was stopped. Nothing was changed."}
+                if self._conn is None:
+                    self._log("restore_commit: no open logbook to back up first; restore stopped")
+                    return backup_failed
+                before = auto_backup.create_backup(
+                    self._conn, paths.app_dir(), schema_version, self._log, kind="before_restore", force=True,
+                    protected={self._restore_automatic_name} if self._restore_automatic_name else (),
+                )
+                if not before.ok or not auto_backup.check_backup_set(paths.app_dir(), before.name, schema_version).ok:
+                    return backup_failed
+                before_name = before.name
                 self.close_conn()
-                result = restore_service.restore_commit(staging, self._log)
+                protected = tuple(name for name in (before_name, self._restore_automatic_name) if name)
+                result = restore_service.restore_commit(staging, self._log, protected)
                 if result.get("recovery_required"):
                     platform_win._show_zip_restore_recovery_required_error(
                         paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
@@ -411,6 +449,15 @@ class Api:
                     opener = self._app_description.open_database if self._app_description else db.open_db
                     schema_version = (self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION)
                     self.set_conn(opener(db_path, schema_version))
+                    pending = zip_restore_recovery.read_record(paths.app_dir())
+                    if result.get("ok") and pending and pending.get("extension_pending"):
+                        restorer = auto_backup.restore_extension_data if auto_backup._extension_data_restorer else None
+                        completion = zip_restore_recovery.finish_extension_restore(
+                            paths.app_dir(), pending, restorer, self._log
+                        )
+                        if completion == "extension_pending":
+                            result["extension_pending"] = True
+                            result["extension_warning"] = "The restore finished but the extension's details were not put back yet."
                 except Exception as e:
                     self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
                     if result.get("ok"):
@@ -421,6 +468,7 @@ class Api:
             # closed mid-restore skipped discarding it, so it goes here.
             restore_service.discard_staging(staging, self._log)
             self._restore_staging = None
+            self._restore_automatic_name = None
             self._restore_running = False
 
     def restore_cancel(self):

@@ -22,9 +22,9 @@ import pytest
 
 import sfl.services.restore as restore_mod
 import simple_firearm_logbook as app
-from sfl import config, paths, platform_win, storage
+from sfl import config, db, paths, platform_win, storage
 from sfl.services.backup import _write_backup_zip
-from sfl.services import zip_restore_recovery
+from sfl.services import auto_backup, zip_restore_recovery
 from sfl.services.restore import inspect_backup, restore_commit
 from sfl.utils import sha256_hex
 
@@ -325,8 +325,18 @@ def test_schema_version_is_checked_against_the_supplied_version(tmp_path, monkey
     assert accepted["blocked"] is False
 
 
+def _allow_before_restore_backup(api, monkeypatch):
+    """Give api an open logbook and a "Before restore" backup that succeeds,
+    for tests about later steps of restore_commit."""
+    api.set_conn(sqlite3.connect(":memory:"))
+    monkeypatch.setattr(auto_backup, "create_backup",
+                        lambda *args, **kwargs: auto_backup.BackupResult(True, "saved", "ok", name="before"))
+    monkeypatch.setattr(auto_backup, "check_backup_set", lambda *args: auto_backup.BackupResult(True, "saved", "ok"))
+
+
 def test_api_uses_description_schema_version_and_opener(tmp_path, monkeypatch):
     api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
     calls = {}
 
     class Description:
@@ -346,7 +356,7 @@ def test_api_uses_description_schema_version_and_opener(tmp_path, monkeypatch):
     assert api.restore_pick()["ok"]
     assert calls["picked"] == 7
     api._restore_staging = str(tmp_path / "staging")
-    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log: {"ok": True})
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log, protected_backups=(): {"ok": True})
     monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
     assert api.restore_commit(extension_data={"ignored": True})["ok"]
     assert calls["opened"] == (os.path.join(str(tmp_path), config.DB_FILENAME), 7)
@@ -355,11 +365,12 @@ def test_api_uses_description_schema_version_and_opener(tmp_path, monkeypatch):
 
 def test_api_recovery_required_skips_reopen_and_survives_missing_or_broken_window(tmp_path, monkeypatch):
     api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
     api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
     api._window = None
     shown = []
     monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log: {"ok": False, "recovery_required": True})
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log, protected_backups=(): {"ok": False, "recovery_required": True})
     monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: shown.append(args))
     monkeypatch.setattr(restore_mod, "discard_staging", lambda *args: None)
     assert api.restore_commit()["recovery_required"] is True
@@ -391,11 +402,12 @@ def test_api_recovery_required_closes_window_only_after_the_page_call_ends(tmp_p
             self.destroyed.set()
 
     api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
     api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
     window = FakeWindow()
     api._window = window
     monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log: {"ok": False, "recovery_required": True})
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log, protected_backups=(): {"ok": False, "recovery_required": True})
     monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: None)
     monkeypatch.setattr(restore_mod, "discard_staging", lambda *args: None)
     seen = {}
@@ -656,9 +668,10 @@ def test_api_finally_keeps_a_recorded_staging_folder(tmp_path, monkeypatch):
     api = app.Api()
     api._restore_staging = str(staging)
     monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(restore_mod, "restore_commit", lambda staging, log: {"ok": False, "recovery_required": True})
-    monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: None)
-    assert api.restore_commit()["recovery_required"] is True
+    assert api.restore_commit() == {
+        "ok": False,
+        "error": "A previous restore is still finishing. Restart the app, then try again.",
+    }
     assert staging.exists()
 
     preview = tmp_path / ".sfl_zip_restore_stage-b1c2d3e4"
@@ -1133,10 +1146,11 @@ def test_close_restore_leaves_a_running_restore_alone(tmp_path):
 
 def test_restore_commit_clears_running_flag_even_when_it_raises(tmp_path, monkeypatch):
     api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
     api._restore_staging = str(tmp_path / "staging")
     seen = []
 
-    def boom(staging, log):
+    def boom(staging, log, protected_backups=()):
         seen.append(api._restore_running)
         raise RuntimeError("swap failed")
 
@@ -1155,7 +1169,7 @@ def test_restore_failing_after_window_closed_still_discards_staging(tmp_path, mo
     _make_file(staging / "logbook.db", b"private")
     api._restore_staging = str(staging)
 
-    def close_then_fail(staging_dir, log):
+    def close_then_fail(staging_dir, log, protected_backups=()):
         api.close_restore()  # the window closes while the restore runs
         assert os.path.isdir(staging_dir)
         return {"ok": False, "error": "Couldn't restore the backup."}
@@ -1214,3 +1228,330 @@ def test_other_non_zip_files_keep_the_invalid_backup_message(tmp_path, contents)
     preview = inspect_backup(str(bad), str(staging), log)
 
     assert preview == {"ok": False, "error": "That doesn't look like a valid backup file."}
+
+
+def test_1c_1_extension_completion_persists_before_cleanup(tmp_path):
+    staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
+    aside = tmp_path / ".sfl_zip_restore_aside-a1b2c3d4"
+    staging.mkdir()
+    aside.mkdir()
+    _make_file(staging / ".sfl_extension_data", b"extension")
+    record = zip_restore_recovery.make_record(str(tmp_path), str(staging))
+    record.update(stage="swapped", extension_pending=True)
+    zip_restore_recovery.write_record(str(tmp_path), record)
+    seen = []
+
+    def restorer(data, restore_id):
+        persisted = zip_restore_recovery.read_record(str(tmp_path))
+        seen.append((data, restore_id, persisted["extension_pending"]))
+
+    assert zip_restore_recovery.finish_extension_restore(str(tmp_path), record, restorer, lambda _: None) == "cleaned"
+    assert seen == [(b"extension", record["restore_id"], True)]
+    assert not staging.exists()
+    assert not (tmp_path / zip_restore_recovery.RECORD_FILENAME).exists()
+
+
+def test_1c_automatic_stage_restores_records_and_both_file_types(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    conn = db.open_db(str(source / config.DB_FILENAME))
+    try:
+        firearm_id = _insert_firearm(conn, "1", "Saved", "Model")
+        _make_file(source / "photos" / "one.jpg", b"photo")
+        _make_file(source / "attachments" / "one.pdf", b"document")
+        conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/one.jpg', 1, 1)", (firearm_id,))
+        conn.execute("INSERT INTO attachments (firearm_id, filename, label, seq, size_bytes) VALUES (?, 'attachments/one.pdf', 'one', 1, 8)", (firearm_id,))
+        conn.commit()
+        saved = auto_backup.create_backup(conn, str(source), config.SCHEMA_VERSION, lambda _: None)
+    finally:
+        conn.close()
+    staging = source / ".sfl_zip_restore_stage-a1b2c3d4"
+    preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(staging), lambda _: None, config.SCHEMA_VERSION)
+    assert preview["ok"] and preview["counts"] == {"firearms": 1, "photos": 1, "attachments": 1}
+    assert (staging / "photos" / "one.jpg").read_bytes() == b"photo"
+    assert (staging / "attachments" / "one.pdf").read_bytes() == b"document"
+
+
+def test_1c_automatic_stage_skips_a_missing_object_with_warning(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    conn = db.open_db(str(source / config.DB_FILENAME))
+    try:
+        firearm_id = _insert_firearm(conn, "1", "Saved", "Model")
+        _make_file(source / "photos" / "one.jpg", b"photo")
+        conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/one.jpg', 1, 1)", (firearm_id,))
+        conn.commit()
+        saved = auto_backup.create_backup(conn, str(source), config.SCHEMA_VERSION, lambda _: None)
+    finally:
+        conn.close()
+    payload = auto_backup._read_list(str(source / "backups" / auto_backup._list_name(saved.name)))
+    (source / "backups" / payload["files"][0]["object"]).unlink()
+    staging = source / ".sfl_zip_restore_stage-a1b2c3d4"
+    preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(staging), lambda _: None, config.SCHEMA_VERSION)
+    assert preview["ok"] and preview["integrity_warnings"]
+    assert not (staging / "photos" / "one.jpg").exists()
+
+
+def test_1c_extension_failure_stays_pending_with_the_same_restore_id(tmp_path):
+    staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
+    (tmp_path / ".sfl_zip_restore_aside-a1b2c3d4").mkdir()
+    staging.mkdir()
+    _make_file(staging / ".sfl_extension_data", b"extension")
+    record = zip_restore_recovery.make_record(str(tmp_path), str(staging))
+    record.update(stage="swapped", extension_pending=True)
+    zip_restore_recovery.write_record(str(tmp_path), record)
+
+    def broken(_data, _restore_id):
+        raise RuntimeError("not ready")
+
+    assert zip_restore_recovery.recover(str(tmp_path), lambda _: None) == "extension_pending"
+    assert zip_restore_recovery.finish_extension_restore(str(tmp_path), record, broken, lambda _: None) == "extension_pending"
+    assert zip_restore_recovery.read_record(str(tmp_path))["restore_id"] == record["restore_id"]
+
+
+def test_1c_automatic_stage_rejects_unsafe_stored_filename(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    conn = db.open_db(str(source / config.DB_FILENAME))
+    try:
+        firearm_id = _insert_firearm(conn, "1", "Saved", "Model")
+        _make_file(source / "photos" / "one.jpg", b"photo")
+        conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/one.jpg', 1, 1)", (firearm_id,))
+        conn.commit()
+        saved = auto_backup.create_backup(conn, str(source), config.SCHEMA_VERSION, lambda _: None)
+    finally:
+        conn.close()
+    list_path = source / "backups" / auto_backup._list_name(saved.name)
+    payload = auto_backup._read_list(str(list_path))
+    payload["files"][0]["stored_filename"] = "../outside.jpg"
+    list_path.write_text(json.dumps(payload), encoding="utf-8")
+    staging = source / ".sfl_zip_restore_stage-a1b2c3d4"
+    result = restore_mod.stage_automatic_backup(str(source), saved.name, str(staging), lambda _: None, config.SCHEMA_VERSION)
+    assert result == {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+    assert not (source / "outside.jpg").exists()
+
+
+def _automatic_backup(tmp_path, *, photo=True, attachment=False):
+    source = tmp_path / "source"
+    source.mkdir()
+    conn = db.open_db(str(source / config.DB_FILENAME))
+    firearm_id = _insert_firearm(conn, "1", "Saved", "Model")
+    if photo:
+        _make_file(source / "photos" / "one.jpg", b"photo")
+        _insert_photo(conn, firearm_id, "photos/one.jpg")
+    if attachment:
+        _make_file(source / "attachments" / "one.pdf", b"document")
+        _insert_attachment(conn, firearm_id, "attachments/one.pdf", "one", size_bytes=8)
+    conn.commit()
+    saved = auto_backup.create_backup(conn, str(source), config.SCHEMA_VERSION, lambda _: None)
+    return source, conn, saved
+
+
+def _refresh_records_fingerprint(source, name):
+    path = source / "backups" / auto_backup._list_name(name)
+    payload = auto_backup._read_list(str(path))
+    payload["records"]["file_sha256"] = auto_backup._hash_path(source / "backups" / name)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_1c_7_wrong_content_object_warns_and_stages_rest(tmp_path):
+    source, conn, saved = _automatic_backup(tmp_path, photo=True, attachment=True)
+    try:
+        payload = auto_backup._read_list(str(source / "backups" / auto_backup._list_name(saved.name)))
+        (source / "backups" / payload["files"][0]["object"]).write_bytes(b"wrong")
+        preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(source / "stage"), lambda _: None, config.SCHEMA_VERSION)
+        assert preview["ok"] and preview["integrity_warnings"]
+        assert not (source / "stage" / "photos" / "one.jpg").exists()
+        assert (source / "stage" / "attachments" / "one.pdf").read_bytes() == b"document"
+    finally:
+        conn.close()
+
+
+def test_1c_9_records_fingerprint_mismatch_blocks_staging(tmp_path):
+    source, conn, saved = _automatic_backup(tmp_path)
+    try:
+        with open(source / "backups" / saved.name, "ab") as file:
+            file.write(b"changed")
+        result = restore_mod.stage_automatic_backup(str(source), saved.name, str(source / "stage"), lambda _: None, config.SCHEMA_VERSION)
+        assert result == {"ok": False, "error": "That backup is damaged and can't be restored."}
+        assert not (source / "stage").exists()
+    finally:
+        conn.close()
+
+
+def test_1c_10_absolute_stored_filename_is_refused(tmp_path):
+    source, conn, saved = _automatic_backup(tmp_path)
+    try:
+        list_path = source / "backups" / auto_backup._list_name(saved.name)
+        payload = auto_backup._read_list(str(list_path))
+        payload["files"][0]["stored_filename"] = os.path.abspath(str(tmp_path / "outside.jpg"))
+        list_path.write_text(json.dumps(payload), encoding="utf-8")
+        result = restore_mod.stage_automatic_backup(str(source), saved.name, str(source / "stage"), lambda _: None, config.SCHEMA_VERSION)
+        assert result == {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+        assert not (tmp_path / "outside.jpg").exists()
+    finally:
+        conn.close()
+
+
+def test_1c_11_insufficient_space_leaves_no_staging(tmp_path, monkeypatch):
+    source, conn, saved = _automatic_backup(tmp_path)
+    try:
+        monkeypatch.setattr(restore_mod.shutil, "disk_usage", lambda _: type("Usage", (), {"free": 0})())
+        stage = source / "stage"
+        assert restore_mod.stage_automatic_backup(str(source), saved.name, str(stage), lambda _: None, config.SCHEMA_VERSION) == {"ok": False, "error": restore_mod.DISK_SPACE_ERROR}
+        assert not stage.exists()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("change", ["schema", "pro"])
+def test_1c_12_newer_schema_and_pro_database_are_blocked(tmp_path, change):
+    source, conn, saved = _automatic_backup(tmp_path)
+    try:
+        backup_db = source / "backups" / saved.name
+        backup_conn = sqlite3.connect(backup_db)
+        if change == "schema":
+            backup_conn.execute(f"PRAGMA user_version = {config.SCHEMA_VERSION + 1}")
+        else:
+            backup_conn.execute(f"PRAGMA application_id = {config.PRO_APPLICATION_ID}")
+        backup_conn.commit()
+        backup_conn.close()
+        _refresh_records_fingerprint(source, saved.name)
+        preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(source / f"stage-{change}"), lambda _: None, config.SCHEMA_VERSION)
+        assert preview["ok"] and preview["blocked"]
+        expected = "newer version" if change == "schema" else "Simple Firearm Logbook Pro"
+        assert expected in preview["block_reason"]
+    finally:
+        conn.close()
+
+
+def test_1c_13_automatic_stage_then_commit_restores_live_data(tmp_path, monkeypatch):
+    source, conn, saved = _automatic_backup(tmp_path)
+    api = app.Api()
+    api.set_conn(conn)
+    monkeypatch.setattr(paths, "app_dir", lambda: str(source))
+    conn.execute("UPDATE firearms SET make = 'Changed'")
+    conn.commit()
+    assert api.restore_stage_automatic(saved.name)["ok"]
+    assert api.restore_commit()["ok"]
+    assert api._conn.execute("SELECT make FROM firearms").fetchone()[0] == "Saved"
+    api.close_conn()
+
+
+def test_1c_14_commit_makes_checked_before_restore_backup(tmp_path, monkeypatch):
+    source, conn, saved = _automatic_backup(tmp_path)
+    api = app.Api()
+    api.set_conn(conn)
+    monkeypatch.setattr(paths, "app_dir", lambda: str(source))
+    conn.execute("UPDATE firearms SET make = 'Live'")
+    conn.commit()
+    assert api.restore_stage_automatic(saved.name)["ok"]
+    assert api.restore_commit()["ok"]
+    before = next(item for item in auto_backup.list_backups(str(source)) if item["kind"] == "before_restore")
+    with storage.current().open_records_backup(str(source / "backups" / before["name"]), "") as backup_conn:
+        assert backup_conn.execute("SELECT make FROM firearms").fetchone()[0] == "Live"
+    api.close_conn()
+
+
+def test_1c_15_failed_before_restore_backup_stops_without_changing_live_data(tmp_path, monkeypatch):
+    source, conn, saved = _automatic_backup(tmp_path)
+    api = app.Api()
+    api.set_conn(conn)
+    api._restore_staging = str(source / "stage")
+    monkeypatch.setattr(paths, "app_dir", lambda: str(source))
+    called = []
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda *args: called.append(args))
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "no"))
+    expected = "Couldn't back up your current logbook first, so the restore was stopped. Nothing was changed."
+    assert api.restore_commit() == {"ok": False, "error": expected}
+    assert api._conn.execute("SELECT make FROM firearms").fetchone()[0] == "Saved" and not called
+    api._restore_staging = str(source / "stage")
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(True, "saved", "ok", name=saved.name))
+    monkeypatch.setattr(auto_backup, "check_backup_set", lambda *args: auto_backup.BackupResult(False, "failed", "no"))
+    assert api.restore_commit() == {"ok": False, "error": expected}
+    assert api._conn.execute("SELECT make FROM firearms").fetchone()[0] == "Saved" and not called
+    api.close_conn()
+
+
+def test_1c_16_live_recovery_record_protects_named_backups(tmp_path):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    names = []
+    for number in range(12):
+        name = f"SFL_Auto_202001{number + 1:02d}-000000-{number:04x}.db"
+        names.append(name)
+        payload = {"format_version": 1, "created_at": f"2020-01-{number + 1:02d}T00:00:00+00:00", "kind": "automatic", "app_version": "x", "schema_version": 1, "records": {"name": name, "snapshot_sha256": "0" * 64, "file_sha256": "0" * 64}, "files": [], "details": {"name": name.replace(".db", ".details"), "size": 2}, "key_marker": ""}
+        (folder / payload["details"]["name"]).write_bytes(b"{}")
+        (folder / name.replace(".db", ".json")).write_text(json.dumps(payload), encoding="utf-8")
+    staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
+    staging.mkdir()
+    record = zip_restore_recovery.make_record(str(tmp_path), str(staging))
+    record["protected_backups"] = names[:2]
+    zip_restore_recovery.write_record(str(tmp_path), record)
+    assert auto_backup.cleanup(str(tmp_path), lambda _: None).ok
+    assert all((folder / auto_backup._list_name(name)).exists() for name in names[:2])
+    (tmp_path / zip_restore_recovery.RECORD_FILENAME).unlink()
+    assert auto_backup.cleanup(str(tmp_path), lambda _: None).ok
+    assert not all((folder / auto_backup._list_name(name)).exists() for name in names[:2])
+
+
+def test_1c_19_manual_zip_round_trip_restores_extension_data(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    destination = tmp_path / "backup.zip"
+    auto_backup.set_extension_data_provider(lambda: b"extension")
+    _build_backup(tmp_path, monkeypatch, source, destination)
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(paths, "app_dir", lambda: str(live))
+    staging = live / ".sfl_zip_restore_stage-a1b2c3d4"
+    assert inspect_backup(str(destination), str(staging), lambda _: None)["ok"]
+    assert restore_commit(str(staging), lambda _: None)["ok"]
+    record = zip_restore_recovery.read_record(str(live))
+    restored = []
+    auto_backup.set_extension_data_restorer(lambda data, restore_id: restored.append((data, restore_id)))
+    assert zip_restore_recovery.finish_extension_restore(str(live), record, auto_backup.restore_extension_data, lambda _: None) == "cleaned"
+    assert restored == [(b"extension", record["restore_id"])]
+
+
+def test_1c_20_staging_seam_receives_zip_and_automatic_sources(tmp_path, monkeypatch):
+    api = app.Api()
+    calls = []
+    monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(api, "prepare_staged_restore", lambda preview, source: calls.append((preview, source)))
+    monkeypatch.setattr(restore_mod, "restore_pick", lambda *args: {"ok": True, "staging": "zip-stage"})
+    monkeypatch.setattr(restore_mod, "stage_automatic_backup", lambda *args: {"ok": True, "staging": "auto-stage"})
+    assert api.restore_pick()["ok"]
+    assert api.restore_stage_automatic("SFL_Auto_20260101-000000-abcd.db")["ok"]
+    assert calls == [({"ok": True, "staging": "zip-stage"}, "zip"), ({"ok": True, "staging": "auto-stage"}, "automatic")]
+
+
+def test_1c_23_no_open_logbook_stops_restore_without_backup(tmp_path, monkeypatch):
+    api = app.Api()
+    api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
+    monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
+    called = []
+    monkeypatch.setattr(restore_mod, "restore_commit", lambda *args: called.append(args))
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: pytest.fail("backup must not run"))
+    expected = "Couldn't back up your current logbook first, so the restore was stopped. Nothing was changed."
+    assert api.restore_commit() == {"ok": False, "error": expected}
+    assert not called
+
+
+def test_1c_22_existing_restore_record_stops_commit_before_backup(tmp_path, monkeypatch):
+    api = app.Api()
+    api._restore_staging = str(tmp_path / ".sfl_zip_restore_stage-a1b2c3d4")
+    staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
+    staging.mkdir()
+    record = zip_restore_recovery.make_record(str(tmp_path), str(staging))
+    record["extension_pending"] = True
+    zip_restore_recovery.write_record(str(tmp_path), record)
+    logs = []
+    api._log = logs.append
+    monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: pytest.fail("backup must not run"))
+    expected = "A previous restore is still finishing. Restart the app, then try again."
+    assert api.restore_commit() == {"ok": False, "error": expected}
+    assert zip_restore_recovery.read_record(str(tmp_path)) == record
+    assert not (tmp_path / "backups").exists()
+    assert logs == [f"restore_commit: {expected}"]

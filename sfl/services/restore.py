@@ -7,6 +7,7 @@ dependency, so tests call it directly), and restore_commit does the actual
 file swap, moving the current logbook aside rather than deleting it so a
 mid-way failure can always be rolled back."""
 import json
+import base64
 import errno
 import os
 import shutil
@@ -21,7 +22,7 @@ import webview
 from sfl import config, paths
 from sfl import storage
 from sfl.debug_log import describe_error
-from sfl.services import zip_restore_recovery
+from sfl.services import auto_backup, zip_restore_recovery
 from sfl.utils import copy_stream, sha256_stream
 
 STAGING_PREFIX = "sfl_restore_"
@@ -65,6 +66,80 @@ def restore_pick(window, log, schema_version=config.SCHEMA_VERSION):
         return outcome
     except Exception as e:
         log(f"restore_pick failed ({describe_error(e)})")
+        return {"ok": False, "error": "Couldn't read that backup file."}
+
+
+def _preview_staged(staging_dir, manifest, log, schema_version):
+    """Return the common restore preview after either source staged its files."""
+    db_full = os.path.join(staging_dir, config.DB_FILENAME)
+    newer_msg = "This backup was made by a newer version of the app. Update the app to restore it."
+    blocked, reason = manifest.get("schema_version", 0) > schema_version, ""
+    integrity_ok = True
+    if blocked:
+        reason = newer_msg
+    pro_database = False
+    if os.path.isfile(db_full) and _sqlite_opens_cleanly(db_full, log, "restore preview"):
+        conn = storage.current().connect_file(db_full)
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            pro_database = conn.execute("PRAGMA application_id").fetchone()[0] == config.PRO_APPLICATION_ID
+            if version > schema_version:
+                blocked, reason = True, newer_msg
+        finally:
+            conn.close()
+    else:
+        blocked, reason = True, "The backup's database file is missing or damaged. It can't be restored."
+        integrity_ok = False
+    if pro_database:
+        blocked = True
+        reason = "This backup was made by Simple Firearm Logbook Pro. Restore it in Simple Firearm Logbook Pro."
+    return {"ok": True, "staging": staging_dir, "blocked": blocked, "block_reason": reason,
+            "created_at": manifest.get("created_at", ""), "app_version": manifest.get("app_version", ""),
+            "counts": manifest.get("counts", {}), "incomplete": bool(manifest.get("missing", [])),
+            "missing": manifest.get("missing", []), "integrity_ok": integrity_ok,
+            "integrity_warnings": manifest.get("integrity_warnings", [])}
+
+
+def stage_automatic_backup(data_folder, name, staging_dir, log, schema_version):
+    """Rebuild one checked automatic backup in staging for the normal swap."""
+    try:
+        if not auto_backup.BACKUP_FILENAME_RE.fullmatch(name):
+            return {"ok": False, "error": "Couldn't read that backup file."}
+        checked = auto_backup.check_backup_set(data_folder, name, schema_version)
+        if not checked.ok:
+            log(f"stage_automatic_backup check failed ({checked.detail})")
+            return {"ok": False, "error": "That backup is damaged and can't be restored."}
+        folder = os.path.join(data_folder, config.BACKUPS_DIRNAME)
+        payload = auto_backup._read_list(os.path.join(folder, auto_backup._list_name(name)))
+        needed = os.path.getsize(os.path.join(folder, name)) + sum(item["size"] for item in payload["files"])
+        if needed + needed // 10 + 100 * 1024 * 1024 > shutil.disk_usage(os.path.dirname(staging_dir)).free:
+            return {"ok": False, "error": DISK_SPACE_ERROR}
+        os.makedirs(staging_dir, exist_ok=True)
+        key_marker = payload["key_marker"]
+        storage.current().restore_records_backup(os.path.join(folder, name), os.path.join(staging_dir, config.DB_FILENAME), key_marker)
+        warnings = []
+        for item in payload["files"]:
+            stored = item["stored_filename"]
+            dirname = config.PHOTOS_DIRNAME if item["table"] == "photos" else config.ATTACHMENTS_DIRNAME
+            rel = stored.replace("\\", "/").removeprefix(dirname + "/")
+            destination = paths._safe_resolve_path(os.path.join(staging_dir, dirname), rel)
+            if not destination:
+                log("stage_automatic_backup rejected an unsafe stored filename")
+                _cleanup_path(staging_dir, log)
+                return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+            source = os.path.join(folder, item["object"].replace("/", os.sep))
+            if not os.path.isfile(source) or os.path.getsize(source) != item["size"] or auto_backup._hash_path(source) != item["object"].split("/", 1)[1].split(".", 1)[0]:
+                warnings.append(f"{stored} is missing or has changed since the backup was made.")
+                continue
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            storage.current().restore_stored_file(source, destination, key_marker)
+        details = json.loads(storage.current().read_backup_details(os.path.join(folder, payload["details"]["name"]), key_marker).decode("utf-8"))
+        if details.get("extension_data") is not None:
+            with open(os.path.join(staging_dir, ".sfl_extension_data"), "wb") as file:
+                file.write(base64.b64decode(details["extension_data"], validate=True))
+        return _preview_staged(staging_dir, {**payload, **details, "integrity_warnings": warnings}, log, schema_version)
+    except Exception as error:  # noqa: BLE001
+        log(f"stage_automatic_backup failed ({describe_error(error)})")
         return {"ok": False, "error": "Couldn't read that backup file."}
 
 
@@ -139,6 +214,13 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
         except Exception as e:
             log(f"inspect_backup manifest read failed ({describe_error(e)})")
             return {"ok": False, "error": "That backup file is missing its manifest."}
+        if manifest.get("extension_data") is not None:
+            try:
+                with open(os.path.join(staging_dir, ".sfl_extension_data"), "wb") as file:
+                    file.write(base64.b64decode(manifest["extension_data"], validate=True))
+            except Exception as error:  # noqa: BLE001 - invalid extension bytes are unsafe input.
+                log(f"inspect_backup extension data failed ({describe_error(error)})")
+                return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
 
         format_version = manifest.get("format_version", 0)
         backup_schema_version = manifest.get("schema_version", 0)
@@ -262,7 +344,7 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
         return {"ok": False, "error": "Couldn't read that backup file."}
 
 
-def restore_commit(staging_dir, log):
+def restore_commit(staging_dir, log, protected_backups=()):
     """Stage 3: the actual replace. Moves the live db, photos\\, and
     attachments\\ aside (never deletes them until the staged files are
     fully in place), then moves the staged files into their spot. Any
@@ -280,6 +362,8 @@ def restore_commit(staging_dir, log):
     live_db = os.path.join(base, config.DB_FILENAME)
     try:
         record = zip_restore_recovery.make_record(base, staging_dir)
+        record["protected_backups"] = list(protected_backups)
+        record["extension_pending"] = os.path.isfile(os.path.join(staging_dir, ".sfl_extension_data"))
         for _, filename, kind in zip_restore_recovery.PARTS:
             staged = os.path.join(staging_dir, filename)
             if kind == "file" and os.path.isfile(staged):

@@ -109,6 +109,15 @@ def _make_close_handler(win, api, folder, description):
     return _on_window_closing
 
 
+def _finish_pending_extension_restore(api, folder):
+    """Replay extension restore bytes only after the live database is open."""
+    pending = zip_restore_recovery.read_record(folder)
+    if pending is None:
+        return "stopped"
+    restorer = auto_backup.restore_extension_data if auto_backup._extension_data_restorer else None
+    return zip_restore_recovery.finish_extension_restore(folder, pending, restorer, api._log)
+
+
 def run(description: AppDescription | None = None) -> None:
     """Start the logbook using the supplied application description."""
     # Stops Qt leaving an empty %LOCALAPPDATA%\<exe name>\cache\qtpipelinecache-*
@@ -175,6 +184,8 @@ def run(description: AppDescription | None = None) -> None:
     elif zip_recovery == "cleanup_pending":
         api._log("ZIP restore recovery: live data is correct; leftover cleanup will retry next launch")
         api.add_launch_notice("Some leftover files from an interrupted backup restore couldn't be removed from the data folder yet. The app will try again next time it opens.")
+    elif zip_recovery == "extension_pending":
+        api._log("ZIP restore recovery: extension data will be replayed after the database opens")
     prepared = description.prepare_database(api, db_path, description.schema_version)
     if prepared.outcome != "ready":
         if prepared.message is not None:
@@ -204,6 +215,10 @@ def run(description: AppDescription | None = None) -> None:
         sys.exit(1)
 
     api.set_conn(prepared.conn)
+    if zip_recovery == "extension_pending":
+        completion = _finish_pending_extension_restore(api, folder)
+        if completion == "extension_pending":
+            api.add_launch_notice("Your logbook was restored, but the extension's details will be retried next time it opens.")
     if prepared.restore_notice is not None:
         platform_win._show_restore_complete_info(prepared.restore_notice, description.product_name)
         launch_restore.clear_record(api, db_path)

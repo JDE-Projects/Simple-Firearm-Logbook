@@ -3,12 +3,13 @@ import sqlite3
 import subprocess
 import sys
 import time
+import msvcrt
 
 import pytest
 
-from sfl import config, platform_win, startup
+from sfl import config, launcher, platform_win, startup
 from sfl.db import open_db
-from sfl.services import auto_backup, launch_restore
+from sfl.services import auto_backup, launch_restore, zip_restore_recovery
 
 
 class FakeApi:
@@ -17,6 +18,26 @@ class FakeApi:
 
     def _log(self, message):
         self.messages.append(message)
+
+
+def test_launch_replays_pending_extension_after_database_open(tmp_path):
+    staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
+    aside = tmp_path / ".sfl_zip_restore_aside-a1b2c3d4"
+    staging.mkdir()
+    aside.mkdir()
+    (staging / ".sfl_extension_data").write_bytes(b"extension")
+    record = zip_restore_recovery.make_record(str(tmp_path), str(staging))
+    record.update(stage="swapped", extension_pending=True)
+    zip_restore_recovery.write_record(str(tmp_path), record)
+    api = FakeApi()
+    calls = []
+    auto_backup.set_extension_data_restorer(lambda data, restore_id: calls.append((data, restore_id)))
+    try:
+        assert launcher._finish_pending_extension_restore(api, str(tmp_path)) == "cleaned"
+        assert calls == [(b"extension", record["restore_id"])]
+        assert not (tmp_path / zip_restore_recovery.RECORD_FILENAME).exists()
+    finally:
+        auto_backup.set_extension_data_restorer(None)
 
 
 def _prepare(path):
@@ -268,7 +289,6 @@ def test_folder_lock_refuses_a_second_handle(tmp_path):
         handle = platform_win._folder_lock_handle
         platform_win._folder_lock_handle = None
         if handle is not None:
-            msvcrt = __import__("msvcrt")
             handle.seek(0)
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             handle.close()

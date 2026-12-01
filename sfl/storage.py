@@ -116,8 +116,22 @@ class Storage:
             target.close()
         _fsync_file(dest_path)
 
+    def backup_key_marker(self) -> str:
+        """Return the marker needed to open backups written with the current key."""
+        return ""
+
+    def write_backup_details(self, path, data: bytes) -> None:
+        """Write the key-protected automatic-backup details."""
+        self.write_bytes(path, data)
+
+    def read_backup_details(self, path, key_marker) -> bytes:
+        """Read automatic-backup details or raise when the key does not match."""
+        if key_marker != self.backup_key_marker():
+            raise ValueError("backup key does not match")
+        return self.read_bytes(path)
+
     @contextlib.contextmanager
-    def open_records_backup(self, path):
+    def open_records_backup(self, path, key_marker=None):
         """Open a records backup read-only for validation or restoration."""
         from sfl.services.launch_backup import database_uri
 
@@ -126,6 +140,16 @@ class Storage:
             yield conn
         finally:
             conn.close()
+
+    def restore_records_backup(self, src_path, dest_path, key_marker) -> None:
+        """Write a records backup as the live-format database at dest_path."""
+        shutil.copyfile(src_path, dest_path)
+        _fsync_file(dest_path)
+
+    def restore_stored_file(self, src_path, dest_path, key_marker) -> None:
+        """Write a backed-up stored file in its live format at dest_path."""
+        shutil.copyfile(src_path, dest_path)
+        _fsync_file(dest_path)
 
 
 class PlainFileStorage(Storage):
