@@ -8,7 +8,7 @@ import pytest
 
 from sfl import config, platform_win, startup
 from sfl.db import open_db
-from sfl.services import launch_backup, launch_restore
+from sfl.services import auto_backup, launch_restore
 
 
 class FakeApi:
@@ -381,8 +381,8 @@ def test_edition_schema_change_blocks_when_launch_backup_fails(tmp_path, monkeyp
     path = tmp_path / config.DB_FILENAME
     open_db(str(path)).close()
     monkeypatch.setattr(
-        startup.launch_backup, "create_launch_backup",
-        lambda *_args: launch_backup.LaunchBackup(False, str(tmp_path / config.BACKUPS_DIRNAME), "backup failed"),
+        startup.auto_backup, "create_backup",
+        lambda *_args, **_kwargs: auto_backup.BackupResult(False, "failed", "backup failed"),
     )
 
     _, result = _prepare_with_options(path, needs_backup=lambda _conn: True, would_change=edition_check)
@@ -466,7 +466,7 @@ def test_old_version_empty_logbook_upgrades_without_backup(tmp_path, monkeypatch
     def no_backup(*_args):
         raise AssertionError("an empty logbook must not be backed up")
 
-    monkeypatch.setattr(startup.launch_backup, "create_launch_backup", no_backup)
+    monkeypatch.setattr(startup.auto_backup, "create_backup", no_backup)
 
     _, result = _prepare(path)
 

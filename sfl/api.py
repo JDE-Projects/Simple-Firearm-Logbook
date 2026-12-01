@@ -12,6 +12,7 @@ from sfl import config, db, paths, platform_win
 from sfl.debug_log import DebugLog, describe_error
 from sfl.services import attachments as attachments_service
 from sfl.services import app_window as app_window_service
+from sfl.services import auto_backup
 from sfl.services import backup as backup_service
 from sfl.services import export as export_service
 from sfl.services import extension as extension_service
@@ -191,14 +192,15 @@ class Api:
                         estimated_value="", insured_value="", storage_location="", notes="",
                         sub_type="", held_in_trust=0, trust_name="", is_nfa=0,
                         nfa_form_type="", nfa_stamp_date="", extension_data=None):
-        return firearms_service.create_firearm(
-            self._conn, self._log, make, model, serial_number, firearm_type, caliber,
-            acquisition_date, acquired_from, purchase_price,
-            estimated_value, insured_value, storage_location, notes,
-            sub_type, held_in_trust, trust_name, is_nfa,
-            nfa_form_type, nfa_stamp_date,
-            extension_data=extension_data, before_save=self._before_save,
-        )
+        with auto_backup.BACKUP_LOCK:
+            return firearms_service.create_firearm(
+                self._conn, self._log, make, model, serial_number, firearm_type, caliber,
+                acquisition_date, acquired_from, purchase_price,
+                estimated_value, insured_value, storage_location, notes,
+                sub_type, held_in_trust, trust_name, is_nfa,
+                nfa_form_type, nfa_stamp_date,
+                extension_data=extension_data, before_save=self._before_save,
+            )
 
     def update_firearm(self, firearm_id, make, model, serial_number="", firearm_type="", caliber="",
                         acquisition_date="", acquired_from="", purchase_price="",
@@ -207,34 +209,41 @@ class Api:
                         nfa_form_type="", nfa_stamp_date="", extension_data=None):
         """Edits identity/notes fields only; log number and disposition are
         untouched (disposition has its own editing action)."""
-        return firearms_service.update_firearm(
-            self._conn, self._log, firearm_id, make, model, serial_number, firearm_type, caliber,
-            acquisition_date, acquired_from, purchase_price,
-            estimated_value, insured_value, storage_location, notes,
-            sub_type, held_in_trust, trust_name, is_nfa,
-            nfa_form_type, nfa_stamp_date,
-            extension_data=extension_data, before_save=self._before_save,
-        )
+        with auto_backup.BACKUP_LOCK:
+            return firearms_service.update_firearm(
+                self._conn, self._log, firearm_id, make, model, serial_number, firearm_type, caliber,
+                acquisition_date, acquired_from, purchase_price,
+                estimated_value, insured_value, storage_location, notes,
+                sub_type, held_in_trust, trust_name, is_nfa,
+                nfa_form_type, nfa_stamp_date,
+                extension_data=extension_data, before_save=self._before_save,
+            )
 
     def update_disposition(self, firearm_id, status, date="", to="", address="", amount="", notes="",
                            extension_data=None):
         """Record or clear a disposition. Setting the status back to Owned
         clears the rest of the disposition fields, since the UI hides them
         once a firearm is owned again."""
-        return firearms_service.update_disposition(
-            self._conn, self._log, firearm_id, status, date, to, address, amount, notes,
-            extension_data=extension_data, before_save=self._before_save,
-        )
+        with auto_backup.BACKUP_LOCK:
+            return firearms_service.update_disposition(
+                self._conn, self._log, firearm_id, status, date, to, address, amount, notes,
+                extension_data=extension_data, before_save=self._before_save,
+            )
 
     def delete_firearm(self, firearm_id, export_backup_first=False, extension_data=None):
         """Delete a firearm and its photo and document files. The log number
         is never reissued. If export_backup_first is set, a backup zip is
         produced (with its own save dialog) before anything is deleted;
         cancelling that save dialog cancels the whole delete."""
-        return firearms_service.delete_firearm(
-            self._conn, self._window, self._log, firearm_id, export_backup_first,
-            extension_data=extension_data, before_save=self._before_save,
-        )
+        if export_backup_first:
+            exported = self._export_single_backup_zip_internal(firearm_id)
+            if not exported.get("ok") or exported.get("cancelled"):
+                return exported
+        with auto_backup.BACKUP_LOCK:
+            return firearms_service.delete_firearm(
+                self._conn, self._window, self._log, firearm_id, False,
+                extension_data=extension_data, before_save=self._before_save,
+            )
 
     # --- photos -----------------------------------------------------------------
     def _import_photo_sources(self, firearm_id, row, cur, seq, has_primary, sources, written_paths):
@@ -249,7 +258,11 @@ class Api:
         """Opens a native multi-select file picker, copies each chosen image
         into photos\\ under the {lognum}_{seq} naming scheme, and inserts a
         row per photo. The first photo added becomes primary if none is set."""
-        return photos_service.add_photos(self._conn, self._window, self._log, firearm_id)
+        picked = photos_service.pick_photos(self._window, self._log)
+        if not picked:
+            return {"ok": True, "cancelled": True}
+        with auto_backup.BACKUP_LOCK:
+            return photos_service.import_picked_photos(self._conn, self._log, firearm_id, picked)
 
     def add_photos_from_data(self, firearm_id, files):
         """Imports photos from raw bytes instead of a file path, for a
@@ -258,13 +271,16 @@ class Api:
         dicts. Shares the naming scheme, sequence numbering, and
         first-photo-becomes-primary rule with add_photos via
         _import_photo_sources, so nothing can drift between the two."""
-        return photos_service.add_photos_from_data(self._conn, self._log, firearm_id, files)
+        with auto_backup.BACKUP_LOCK:
+            return photos_service.add_photos_from_data(self._conn, self._log, firearm_id, files)
 
     def delete_photo(self, photo_id):
-        return photos_service.delete_photo(self._conn, self._log, photo_id)
+        with auto_backup.BACKUP_LOCK:
+            return photos_service.delete_photo(self._conn, self._log, photo_id)
 
     def set_primary_photo(self, photo_id):
-        return photos_service.set_primary_photo(self._conn, self._log, photo_id)
+        with auto_backup.BACKUP_LOCK:
+            return photos_service.set_primary_photo(self._conn, self._log, photo_id)
 
     def get_photo_data(self, filename):
         """Returns a photo's bytes as a base64 data URI for in-app display.
@@ -294,10 +310,12 @@ class Api:
         opened, recompressed, or validated as images) under the
         {lognum}_{seq} naming scheme, and inserts a row per file with a
         default label built from the original filename."""
-        return attachments_service.add_attachments(self._conn, self._log, firearm_id, paths)
+        with auto_backup.BACKUP_LOCK:
+            return attachments_service.add_attachments(self._conn, self._log, firearm_id, paths)
 
     def rename_attachment(self, attachment_id, new_label):
-        return attachments_service.rename_attachment(self._conn, self._log, attachment_id, new_label)
+        with auto_backup.BACKUP_LOCK:
+            return attachments_service.rename_attachment(self._conn, self._log, attachment_id, new_label)
 
     def open_attachment(self, attachment_id):
         """Opens a document with the OS default handler. Falls back to
@@ -305,7 +323,8 @@ class Api:
         return attachments_service.open_attachment(self._conn, self._log, attachment_id)
 
     def delete_attachment(self, attachment_id):
-        return attachments_service.delete_attachment(self._conn, self._log, attachment_id)
+        with auto_backup.BACKUP_LOCK:
+            return attachments_service.delete_attachment(self._conn, self._log, attachment_id)
 
     def save_attachment_copy(self, attachment_id):
         """Copies a document's original file out to a location the user
@@ -343,6 +362,15 @@ class Api:
         Separate from the exports above, which are share/print output."""
         return backup_service.create_backup(self._conn, self._window, self._log)
 
+    def request_automatic_backup(self):
+        """Create a requested automatic backup for an embedding edition."""
+        data_folder = paths.app_dir()
+        schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
+        result = auto_backup.create_backup(
+            self._conn, data_folder, schema_version, self._log, kind="requested"
+        )
+        return {"ok": result.ok, "status": result.status, "detail": result.detail, "warnings": list(result.warnings)}
+
     # --- restore ----------------------------------------------------------------
     def restore_pick(self):
         """Stage 1: native picker restricted to .zip, then unpacks and
@@ -365,28 +393,29 @@ class Api:
         staging = self._restore_staging
         self._restore_running = True
         try:
-            self.close_conn()
-            result = restore_service.restore_commit(staging, self._log)
-            if result.get("recovery_required"):
-                platform_win._show_zip_restore_recovery_required_error(
-                    paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
-                )
-                if self._window is not None:
-                    app_window_service.request_close(
-                        self._window, self._log,
-                        "restore_commit: couldn't close window after recovery-required result",
+            with auto_backup.BACKUP_LOCK:
+                self.close_conn()
+                result = restore_service.restore_commit(staging, self._log)
+                if result.get("recovery_required"):
+                    platform_win._show_zip_restore_recovery_required_error(
+                        paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
                     )
+                    if self._window is not None:
+                        app_window_service.request_close(
+                            self._window, self._log,
+                            "restore_commit: couldn't close window after recovery-required result",
+                        )
+                    return result
+                db_path = os.path.join(paths.app_dir(), config.DB_FILENAME)
+                try:
+                    opener = self._app_description.open_database if self._app_description else db.open_db
+                    schema_version = (self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION)
+                    self.set_conn(opener(db_path, schema_version))
+                except Exception as e:
+                    self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
+                    if result.get("ok"):
+                        result = {"ok": False, "error": "The restore finished but the app couldn't reopen the database. Restart the app."}
                 return result
-            db_path = os.path.join(paths.app_dir(), config.DB_FILENAME)
-            try:
-                opener = self._app_description.open_database if self._app_description else db.open_db
-                schema_version = (self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION)
-                self.set_conn(opener(db_path, schema_version))
-            except Exception as e:
-                self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
-                if result.get("ok"):
-                    result = {"ok": False, "error": "The restore finished but the app couldn't reopen the database. Restart the app."}
-            return result
         finally:
             # A failed restore leaves its staged copy behind, and a window
             # closed mid-restore skipped discarding it, so it goes here.
@@ -440,9 +469,10 @@ class Api:
         half-import is impossible. Each row gets a fresh app-assigned log
         number; an imported Log Number column is never honored. The core
         ignores extension_data."""
-        return imports_service.import_csv_commit(
-            self._conn, self._log, records, before_save=self._before_save
-        )
+        with auto_backup.BACKUP_LOCK:
+            return imports_service.import_csv_commit(
+                self._conn, self._log, records, before_save=self._before_save
+            )
 
     # --- preferences (local file, not stored in the db) ----------------------
     def _load_theme(self) -> str:

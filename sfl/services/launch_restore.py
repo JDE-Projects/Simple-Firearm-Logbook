@@ -8,9 +8,9 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 
-from sfl import config, db
+from sfl import config, db, storage
 from sfl.debug_log import describe_error
-from sfl.services import launch_backup
+from sfl.services import auto_backup, launch_backup
 from sfl.services import restore as restore_service
 
 STAGE_NAME_RE = re.compile(r"^\.sfl_launch_restore_stage-[0-9a-f]{8}\.db\Z", re.ASCII)
@@ -81,6 +81,8 @@ def clear_record(api, db_path: str) -> None:
 
 
 def _backup_timestamp(name: str) -> str:
+    if auto_backup.BACKUP_FILENAME_RE.fullmatch(name):
+        return name.removeprefix("SFL_Auto_")[:15]
     parts = name.removesuffix(".db").split("-")
     return f"{parts[1]}-{parts[2]}"
 
@@ -111,7 +113,8 @@ def _valid_record(record: object) -> bool:
         return False
     if record["stage"] not in {"prepared", "aborting", "swapped"}:
         return False
-    if not launch_backup.BACKUP_FILENAME_RE.fullmatch(record["backup_name"]):
+    if not (launch_backup.BACKUP_FILENAME_RE.fullmatch(record["backup_name"])
+            or auto_backup.BACKUP_FILENAME_RE.fullmatch(record["backup_name"])):
         return False
     if not re.fullmatch(r"\d{8}-\d{6}", record["backup_timestamp"], re.ASCII):
         return False
@@ -225,6 +228,24 @@ def recover(api, db_path: str, schema_version: int) -> RestoreResult | None:
 
 def _pick_backup(api, db_path: str, schema_version: int) -> tuple[str, str] | None:
     folder = _path(os.path.dirname(db_path), config.BACKUPS_DIRNAME)
+    for backup in auto_backup.list_backups(os.path.dirname(db_path)):
+        if backup.get("unreadable"):
+            _log(api, "skipped automatic backup with unreadable list")
+            continue
+        name = backup["name"]
+        checked = auto_backup.check_backup_set(os.path.dirname(db_path), name, schema_version)
+        if checked.ok:
+            try:
+                with storage.current().open_records_backup(_path(folder, name)) as conn:
+                    records_checked = launch_backup.check_backup_connection(conn, schema_version)
+                if records_checked.ok and not records_checked.newer:
+                    _log(api, "selected automatic backup")
+                    return name, _backup_timestamp(name)
+                _log(api, f"skipped automatic backup ({'newer schema' if records_checked.newer else records_checked.detail})")
+            except Exception as error:  # noqa: BLE001 - fall through to the next backup.
+                _log(api, f"skipped automatic backup ({describe_error(error)})")
+        else:
+            _log(api, f"skipped automatic backup ({checked.detail})")
     try:
         names = sorted((name for name in os.listdir(folder) if launch_backup.BACKUP_FILENAME_RE.fullmatch(name)), reverse=True)
     except (FileNotFoundError, OSError) as error:

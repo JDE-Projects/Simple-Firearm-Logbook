@@ -420,6 +420,13 @@ table.import-preview-table tbody tr.row-error { opacity:.65; }
 }
 .toast.info { border-color:var(--border-2); color:var(--text); }
 
+/* ---- automatic close backup ---- */
+.backup-close-overlay { position:fixed; inset:0; z-index:110; display:none; align-items:center; justify-content:center;
+  background:var(--bg); color:var(--text); }
+.backup-close-overlay.open { display:flex; }
+.backup-close-overlay div { padding:18px 22px; border:1px solid var(--border); border-radius:var(--radius);
+  background:var(--panel); color:var(--accent); font-weight:600; box-shadow:0 14px 44px rgba(0,0,0,.4); }
+
 /* ---- keyboard focus ---- */
 /* One teal ring for whatever the keyboard lands on. The gap left by the
    offset keeps the ring readable against teal fills. Text fields keep their
@@ -1060,6 +1067,7 @@ input[type="radio"]:focus-visible,
 
   <div id="extension-root" style="display:none;"></div>
   <div class="toast" id="toast"></div>
+  <div class="backup-close-overlay" id="backupCloseOverlay"><div>Backing up...</div></div>
 
 <script>
 function $(id){ return document.getElementById(id); }
@@ -1073,6 +1081,9 @@ function showToast(msg, info){
   el.style.display = "block";
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = "none"; }, 4500);
+}
+function setBackingUpOverlay(show){
+  $("backupCloseOverlay").classList.toggle("open", !!show);
 }
 
 let STATE = {

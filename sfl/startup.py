@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from sfl import config, db
 from sfl.debug_log import describe_error
-from sfl.services import launch_backup, launch_restore
+from sfl.services import auto_backup, launch_backup, launch_restore
 from sfl.services import restore as restore_service
 
 
@@ -229,25 +229,56 @@ def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
                        would_change: Callable[[sqlite3.Connection], bool] | None = None) -> tuple[str | None, tuple[str, ...]]:
     """Take the launch backup. Returns the failure detail when a failed
     backup must block the schema upgrade (else None), and the notices."""
-    backup = launch_backup.create_launch_backup(conn, db_path, schema_version)
+    schema_changes = db.schema_would_change(conn, schema_version)
+    if schema_changes is False and would_change is not None:
+        try:
+            schema_changes = would_change(conn)
+        except Exception as error:  # noqa: BLE001 - a failed edition check must protect the backup.
+            api._log(f"Launch backup edition schema check failed ({describe_error(error)})")
+            schema_changes = True
+    folder = os.path.dirname(db_path)
+    backups_folder = os.path.join(folder, config.BACKUPS_DIRNAME)
+    existing_names = {item["name"] for item in auto_backup.list_backups(folder)}
+    backup = auto_backup.create_backup(
+        conn, folder, schema_version, api._log,
+        kind="before_upgrade" if schema_changes else "automatic",
+        force=bool(schema_changes),
+    )
     if not backup.ok:
         api._log(f"Launch backup failed: {backup.detail}")
-        schema_changes = db.schema_would_change(conn, schema_version)
-        if schema_changes is False and would_change is not None:
-            try:
-                schema_changes = would_change(conn)
-            except Exception as error:  # noqa: BLE001 - a failed edition check must block schema changes.
-                api._log(f"Launch backup edition schema check failed ({describe_error(error)})")
-                schema_changes = True
         if schema_changes:
             return backup.detail, ()
         notice = (
-            f"Today's backup of your logbook couldn't be saved to {backup.folder}. "
+            f"Today's backup of your logbook couldn't be saved to {backups_folder}. "
             "Your logbook opened normally."
         )
         return None, (notice,)
-    if backup.prune_failed:
-        api._log(f"Launch backup prune failed: {backup.detail}")
-        return None, (f"Older backups in {backup.folder} couldn't be cleaned up.",)
-    api._log("Launch backup saved")
-    return None, ()
+    notices = ()
+    if backup.status == "saved":
+        saved_names = [item["name"] for item in auto_backup.list_backups(folder)
+                       if item["name"] not in existing_names and not item.get("unreadable")]
+        checked = auto_backup.check_backup_set(folder, saved_names[0], schema_version) if saved_names else None
+        if checked is not None and checked.ok:
+            cleanup_failed = False
+            try:
+                names = os.listdir(backups_folder)
+            except OSError as error:
+                api._log(f"Launch backup legacy cleanup could not list backups ({describe_error(error)})")
+                cleanup_failed = True
+                names = ()
+            for name in names:
+                if launch_backup.BACKUP_FILENAME_RE.fullmatch(name) or launch_backup.BACKUP_TMP_FILENAME_RE.fullmatch(name):
+                    try:
+                        os.remove(os.path.join(backups_folder, name))
+                    except OSError as error:
+                        api._log(f"Launch backup legacy cleanup could not delete {name} ({describe_error(error)})")
+                        cleanup_failed = True
+            if cleanup_failed:
+                notices = (f"Older backups in {backups_folder} couldn't be cleaned up.",)
+        else:
+            api._log(f"Launch backup automatic set check failed: {checked.detail if checked else 'saved backup was not found'}")
+    if backup.warnings and not notices:
+        notices = (f"Older backups in {backups_folder} couldn't be cleaned up.",)
+    if backup.status == "saved":
+        api._log("Launch backup saved")
+    return None, notices

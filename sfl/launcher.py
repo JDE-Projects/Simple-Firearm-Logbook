@@ -2,6 +2,7 @@
 import ctypes
 import os
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -13,7 +14,7 @@ from sfl.debug_log import describe_error
 from sfl.db import open_db
 from sfl.paths import app_dir, resource_path
 from sfl.remote_debug import strip_remote_debugging
-from sfl.services import launch_restore, zip_restore_recovery
+from sfl.services import auto_backup, launch_restore, zip_restore_recovery
 from sfl.services import settings as settings_service
 from sfl.storage import PlainFileStorage, Storage, install as install_storage
 
@@ -59,6 +60,53 @@ DEFAULT_APP_DESCRIPTION = AppDescription(
     update_repo="Simple-Firearm-Logbook",
     update_link="https://github.com/JDE-Projects/Simple-Firearm-Logbook/blob/main/README.md#updating",
 )
+
+
+def _make_close_handler(win, api, folder, description):
+    """Create the window close handler that saves changed logbooks first."""
+    close_state = {"allowed": False, "running": False}
+
+    def _on_window_closing():
+        platform_win._save_geometry(win, api._log)
+        if close_state["allowed"]:
+            return True
+        if close_state["running"]:
+            return False
+        try:
+            if not auto_backup.has_changes(api._conn, folder, api._log):
+                return True
+        except Exception as error:  # noqa: BLE001 - the worker records a normal backup failure.
+            api._log(f"Close backup change check failed ({describe_error(error)})")
+        close_state["running"] = True
+
+        def _finish_close_backup():
+            # evaluate_js waits for the window's thread, which is busy running
+            # this closing handler; calling it from the handler never returns.
+            try:
+                win.evaluate_js("setBackingUpOverlay(true);")
+            except Exception:  # noqa: BLE001, S110 - the backup still protects the logbook.
+                pass
+            try:
+                result = auto_backup.create_backup(
+                    api._conn, folder, description.schema_version, api._log, kind="automatic"
+                )
+                if not result.ok:
+                    api._log(f"Close backup failed: {result.detail}")
+            except Exception as error:  # noqa: BLE001 - a close must never be trapped by backup trouble.
+                api._log(f"Close backup failed ({describe_error(error)})")
+            finally:
+                close_state["allowed"] = True
+                try:
+                    win.destroy()
+                except Exception as error:  # noqa: BLE001 - leave the window available if close fails.
+                    close_state["allowed"] = False
+                    close_state["running"] = False
+                    api._log(f"Close backup could not close the window ({describe_error(error)})")
+
+        threading.Thread(target=_finish_close_backup, name="automatic-close-backup", daemon=True).start()
+        return False
+
+    return _on_window_closing
 
 
 def run(description: AppDescription | None = None) -> None:
@@ -174,11 +222,7 @@ def run(description: AppDescription | None = None) -> None:
     win.events.shown += lambda: platform_win._restore_geometry(win, api._log)
     win.events.loaded += api.flush_debug_warnings
 
-    def _on_window_closing():
-        platform_win._save_geometry(win, api._log)
-        return True
-
-    win.events.closing += _on_window_closing
+    win.events.closing += _make_close_handler(win, api, folder, description)
     try:
         webview.start(gui="qt", icon=resource_path("simple_firearm_logbook.png"))
     except TypeError:

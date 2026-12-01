@@ -1,9 +1,8 @@
 """Tests for checked, launch-time SQLite backups."""
-import os
 import sqlite3
 
 from sfl import config, db, startup
-from sfl.services import launch_backup
+from sfl.services import auto_backup, launch_backup
 
 
 class FakeApi:
@@ -95,31 +94,17 @@ def test_normal_launch_creates_checked_backup(tmp_path):
     result.conn.close()
     names = _backup_names(path)
     assert len(names) == 1
-    assert launch_backup.BACKUP_FILENAME_RE.fullmatch(names[0])
-    assert launch_backup.check_backup(str(path.parent / config.BACKUPS_DIRNAME / names[0]), config.SCHEMA_VERSION).ok
+    assert auto_backup.BACKUP_FILENAME_RE.fullmatch(names[0])
+    assert auto_backup.check_backup_set(str(path.parent), names[0], config.SCHEMA_VERSION).ok
 
 
-def test_six_launches_keep_newest_five_by_filename_not_modified_time(tmp_path, monkeypatch):
+def test_six_unchanged_launches_keep_one_automatic_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
-    names = iter(
-        f"simple_firearm_logbook-20260101-00000{number}-000000.db" for number in range(1, 7)
-    )
-
-    def paths(folder):
-        final = os.path.join(folder, next(names))
-        return final, final + ".tmp"
-
-    monkeypatch.setattr(launch_backup, "_new_backup_paths", paths)
-    for number in range(6):
+    for _ in range(6):
         result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
         result.conn.close()
-        backup = path.parent / config.BACKUPS_DIRNAME / f"simple_firearm_logbook-20260101-00000{number + 1}-000000.db"
-        os.utime(backup, (1000 + number, 1000 + number))
-
-    assert _backup_names(path) == [
-        f"simple_firearm_logbook-20260101-00000{number}-000000.db" for number in range(2, 7)
-    ]
+    assert len(_backup_names(path)) == 1
 
 
 def test_rejected_backup_never_prunes_existing_set(tmp_path, monkeypatch):
@@ -217,7 +202,7 @@ def test_failed_backup_before_upgrade_blocks_without_changing_database(tmp_path,
     conn.close()
     before = path.read_bytes()
     monkeypatch.setattr(
-        launch_backup, "create_launch_backup", lambda *args: launch_backup.LaunchBackup(False, "backup-folder", "full")
+        auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "full")
     )
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
@@ -231,13 +216,13 @@ def test_failed_ordinary_backup_warns_but_opens(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
     monkeypatch.setattr(
-        launch_backup, "create_launch_backup", lambda *args: launch_backup.LaunchBackup(False, "backup-folder", "full")
+        auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "full")
     )
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
 
     assert result.outcome == "ready"
-    assert result.notices == ("Today's backup of your logbook couldn't be saved to backup-folder. Your logbook opened normally.",)
+    assert result.notices == (f"Today's backup of your logbook couldn't be saved to {tmp_path / config.BACKUPS_DIRNAME}. Your logbook opened normally.",)
     result.conn.close()
 
 
@@ -245,15 +230,15 @@ def test_prune_failure_warns_but_opens(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
     monkeypatch.setattr(
-        launch_backup,
-        "create_launch_backup",
-        lambda *args: launch_backup.LaunchBackup(True, "backup-folder", "denied", True),
+        auto_backup,
+        "create_backup",
+        lambda *args, **kwargs: auto_backup.BackupResult(True, "saved", "saved", ("denied",)),
     )
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
 
     assert result.outcome == "ready"
-    assert result.notices == ("Older backups in backup-folder couldn't be cleaned up.",)
+    assert result.notices == (f"Older backups in {tmp_path / config.BACKUPS_DIRNAME} couldn't be cleaned up.",)
     result.conn.close()
 
 

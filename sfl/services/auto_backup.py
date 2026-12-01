@@ -25,6 +25,7 @@ REQUIRED_LIST_KEYS = {
     "files", "missing", "counts", "extension_data",
 }
 BACKUP_KINDS = {"automatic", "before_restore", "before_upgrade", "requested"}
+LIST_TEMP_DIRNAME = ".list-tmp"
 
 
 @dataclass(frozen=True)
@@ -68,8 +69,15 @@ def _read_list(path):
 
 
 def _write_list(path, payload):
-    with storage.current().stored_writer(path) as writer:
+    # stored_writer owns its temporary filename.  Keep that temporary in a
+    # folder cleanup owns, so an interrupted write cannot leave an unmatched
+    # tmp* file beside committed backup lists.
+    temporary_folder = os.path.join(os.path.dirname(path), LIST_TEMP_DIRNAME)
+    os.makedirs(temporary_folder, exist_ok=True)
+    staged_path = os.path.join(temporary_folder, os.path.basename(path))
+    with storage.current().stored_writer(staged_path) as writer:
         writer.write(json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"))
+    os.replace(staged_path, path)
 
 
 def _hash_path(path):
@@ -137,6 +145,12 @@ def _clear_leftovers(folder, log):
     for name in os.listdir(folder):
         if BACKUP_FILENAME_RE.fullmatch(name) and not os.path.exists(os.path.join(folder, _list_name(name))):
             _remove(os.path.join(folder, name), log, warnings)
+    list_temporary = os.path.join(folder, LIST_TEMP_DIRNAME)
+    if os.path.isdir(list_temporary):
+        for name in os.listdir(list_temporary):
+            path = os.path.join(list_temporary, name)
+            if os.path.isfile(path):
+                _remove(path, log, warnings)
     return warnings
 
 
@@ -166,6 +180,17 @@ def _same_files(references, previous):
         return False
     return all(name in old and old[name].get("size") == size and old[name].get("mtime_ns") == mtime
                for name, size, mtime in present)
+
+
+def has_changes(conn, data_folder, log):
+    """Whether the live records or referenced files differ from the newest backup."""
+    with BACKUP_LOCK:
+        latest = _latest_list(_folder(data_folder), log)
+        if latest is None:
+            return False
+        references = _referenced_files(conn, data_folder, log)
+        return (latest[1].get("records", {}).get("sha256") != _snapshot_hash(conn)
+                or not _same_files(references, latest[1]))
 
 
 def _object_present(folder, object_path, size):
@@ -201,7 +226,7 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             references = _referenced_files(conn, data_folder, log)
             records_hash = _snapshot_hash(conn)
             latest = _latest_list(folder, log)
-            if not force and latest and latest[1].get("records", {}).get("sha256") == records_hash and _same_files(references, latest[1]):
+            if not force and latest and not has_changes(conn, data_folder, log):
                 return BackupResult(True, "skipped_unchanged", "backup unchanged", tuple(warnings))
             extension_data = None
             if _extension_data_provider is not None:
