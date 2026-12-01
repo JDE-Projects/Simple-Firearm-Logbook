@@ -306,8 +306,13 @@ def test_19_extension_data_round_trips_and_provider_failure_fails(tmp_path):
 def test_20_storage_record_hooks_are_used(tmp_path):
     class Hooks(storage.PlainFileStorage):
         def __init__(self): self.calls = []
-        def write_records_backup(self, conn, path): self.calls.append("write"); super().write_records_backup(conn, path)
-        def open_records_backup(self, path): self.calls.append("open"); return super().open_records_backup(path)
+        def write_records_backup(self, conn, path):
+            self.calls.append("write")
+            super().write_records_backup(conn, path)
+
+        def open_records_backup(self, path):
+            self.calls.append("open")
+            return super().open_records_backup(path)
     conn, _, _ = _setup(tmp_path)
     try:
         hooked = Hooks()
