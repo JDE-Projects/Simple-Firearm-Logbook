@@ -2,10 +2,9 @@
 // live logbook with two firearms and a backup zip holding only the first,
 // and fills in the Windows Open dialog with the backup's path when it
 // appears. Drives the real restore: pick the file, check the preview,
-// restore without a backup first, and confirm the logbook now matches the
-// backup.
+// restore, and confirm the logbook now matches the backup.
 //
-// Does not cover: "Yes, back up first" (a Save dialog) or a failed restore.
+// Does not cover: a failed restore.
 
 export default async function restore(helpers) {
   const { click, evaluate, waitFor, check, screenshot, fixture } = helpers;
@@ -35,10 +34,8 @@ export default async function restore(helpers) {
     /Backup made \d{4}-\d{2}-\d{2} \d{2}:\d{2} with/.test(summary), summary);
   await screenshot("restore-preview");
 
-  // b) restore without a backup first.
+  // b) restore.
   await click("#restoreProceedBtn");
-  await waitFor("document.getElementById('restoreBackupFirstModalScrim').classList.contains('open')", 5000);
-  await click("button[onclick=\"restoreBackupFirstChoice('no')\"]");
   const done = await waitFor("document.getElementById('restore-done-note').style.display === 'block'", 20000)
     .then(() => true).catch(() => false);
   const doneText = await evaluate("document.getElementById('restore-done-note').textContent || document.getElementById('restore-err').textContent");

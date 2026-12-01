@@ -1015,19 +1015,6 @@ input[type="radio"]:focus-visible,
     </div>
   </div>
 
-  <!-- restore: back up current logbook first? -->
-  <div class="modal-scrim" id="restoreBackupFirstModalScrim">
-    <div class="modal">
-      <h3>Back up your current logbook first?</h3>
-      <div class="m-msg">You're about to replace your current logbook. Save a backup of it before restoring, just in case.</div>
-      <div class="m-foot">
-        <button class="btn" onclick="restoreBackupFirstChoice('cancel')">Cancel</button>
-        <button class="btn" onclick="restoreBackupFirstChoice('no')">No, restore now</button>
-        <button class="btn primary" onclick="restoreBackupFirstChoice('yes')">Yes, back up first</button>
-      </div>
-    </div>
-  </div>
-
   <div class="modal-scrim" id="updateModalScrim">
     <div class="modal">
       <h3>Check for updates</h3>
@@ -3040,25 +3027,9 @@ async function renderRestorePreviewStep(){
   await openDialogHook("restore", {pick:p});
 }
 
-function runRestoreProceed(){
+async function runRestoreProceed(){
   if (!RESTORE.staging || RESTORE.preview.blocked) return;
-  $("restoreBackupFirstModalScrim").classList.add("open");
-}
-
-async function restoreBackupFirstChoice(choice){
-  $("restoreBackupFirstModalScrim").classList.remove("open");
-  if (choice === "cancel") return;
-  // The restore dialog's buttons stay off from here until the restore ends,
-  // covering the backup-first copy as well as the restore itself.
   await withDialogButtonsDisabled("restoreModalScrim", async () => {
-    if (choice === "yes"){
-      if (!api()) return;
-      const r = await api().create_backup();
-      if (!r || r.cancelled || !r.ok){
-        $("restore-err").textContent = "Backup wasn't saved, so the restore was cancelled. Nothing was changed.";
-        return;
-      }
-    }
     await doRestoreCommit();
   });
 }
@@ -3070,10 +3041,17 @@ async function doRestoreCommit(){
   const context = {pick:RESTORE.preview};
   const collected = await collectDialogHook("restore", context, errEl);
   if (!collected.proceed) return;
+  const messageEl = $("restoreModalMsg");
+  const previousMessage = messageEl.textContent;
+  messageEl.textContent = "Backing up your current logbook first...";
   const r = await callWithExtensionData(api().restore_commit.bind(api()), [], collected.data);
   await doneDialogHook("restore", r, context);
-  if (!r) return;
+  if (!r){
+    messageEl.textContent = previousMessage;
+    return;
+  }
   if (!r.ok){
+    messageEl.textContent = previousMessage;
     errEl.textContent = r.error || "Couldn't restore the backup.";
     return;
   }
@@ -3085,6 +3063,7 @@ async function doRestoreCommit(){
   $("restorePreviewStep").style.display = "none";
   const note = $("restore-done-note");
   note.textContent = `Restored ${c.firearms||0} firearm(s), ${c.photos||0} photo(s), ${c.attachments||0} document(s).`;
+  if (r.extension_warning) note.innerHTML += `<br>${esc(r.extension_warning)}`;
   note.style.display = "block";
   $("restoreCancelBtn").style.display = "none";
   $("restorePickBtn").style.display = "none";
