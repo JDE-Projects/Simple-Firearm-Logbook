@@ -138,6 +138,21 @@
       "fixture": "tools/ui_check/fixture_menu_bar.py",
       "timeout_s": 180
     },
+    "close-backup": {
+      "script": "tools/ui_check/close_backup.js",
+      "fixture": "tools/ui_check/fixture_close_backup.py",
+      "timeout_s": 120
+    },
+    "close-unchanged": {
+      "script": "tools/ui_check/close_unchanged.js",
+      "fixture": "tools/ui_check/fixture_close_backup.py",
+      "timeout_s": 120
+    },
+    "photo-picker": {
+      "script": "tools/ui_check/photo_picker.js",
+      "fixture": "tools/ui_check/fixture_photo_picker.py",
+      "timeout_s": 120
+    },
     "menu-alt-keys": {
       "script": "tools/ui_check/menu_alt_keys.js",
       "fixture": "tools/ui_check/fixture_menu_alt_keys.py",
