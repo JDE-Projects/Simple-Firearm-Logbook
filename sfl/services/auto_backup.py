@@ -1,0 +1,395 @@
+"""Crash-safe automatic full-backup storage.  Nothing starts it yet."""
+import base64
+import datetime
+import hashlib
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+
+from sfl import config, paths, storage
+from sfl.debug_log import describe_error
+from sfl.services import launch_backup
+
+BACKUP_LOCK = threading.RLock()
+BACKUP_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.db\Z", re.ASCII)
+LIST_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.json\Z", re.ASCII)
+TMP_FILENAME_RE = re.compile(r"^(?:SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.(?:db|json)|[0-9a-f]{64}(?:\.[a-z0-9]+)?)\.tmp\Z", re.ASCII)
+OBJECT_FILENAME_RE = re.compile(r"^[0-9a-f]{64}(?:\.[a-z0-9]+)?\Z", re.ASCII)
+OBJECT_RE = re.compile(r"^files/[0-9a-f]{64}(?:\.[a-z0-9]+)?\Z", re.ASCII)
+REQUIRED_LIST_KEYS = {
+    "format_version", "created_at", "kind", "app_version", "schema_version", "records",
+    "files", "missing", "counts", "extension_data",
+}
+BACKUP_KINDS = {"automatic", "before_restore", "before_upgrade", "requested"}
+
+
+@dataclass(frozen=True)
+class BackupResult:
+    ok: bool
+    status: str
+    detail: str
+    warnings: tuple[str, ...] = ()
+
+
+_extension_data_provider = None
+
+
+def set_extension_data_provider(callable_or_none) -> None:
+    """Install the optional provider for an embedding edition's backup data."""
+    global _extension_data_provider
+    _extension_data_provider = callable_or_none
+
+
+def _folder(data_folder):
+    return os.path.join(str(data_folder), config.BACKUPS_DIRNAME)
+
+
+def _files_folder(folder):
+    return os.path.join(folder, "files")
+
+
+def _list_name(name):
+    return os.path.splitext(name)[0] + ".json"
+
+
+def _read_list(path):
+    with storage.current().open_stored_reader(path) as reader:
+        raw = reader.read()
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    result = json.loads(raw)
+    if not isinstance(result, dict) or not REQUIRED_LIST_KEYS.issubset(result):
+        raise ValueError("backup list has required fields missing")
+    return result
+
+
+def _write_list(path, payload):
+    with storage.current().stored_writer(path) as writer:
+        writer.write(json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"))
+
+
+def _hash_path(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _snapshot_hash(conn):
+    digest = hashlib.sha256()
+    with storage.current().db_snapshot_reader(conn) as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _referenced_files(conn, data_folder, log):
+    references = []
+    for table, dirname in (("photos", config.PHOTOS_DIRNAME), ("attachments", config.ATTACHMENTS_DIRNAME)):
+        base = os.path.join(str(data_folder), dirname)
+        for row in conn.execute(f"SELECT filename FROM {table}").fetchall():
+            stored_filename = row[0]
+            relative = stored_filename.replace("\\", "/")
+            relative = relative.removeprefix(dirname + "/")
+            full_path = paths._safe_resolve_path(base, relative)
+            if not full_path or not os.path.isfile(full_path):
+                log("Automatic backup: referenced file missing on disk")
+                references.append((stored_filename, None, None, None))
+                continue
+            stat = os.stat(full_path)
+            references.append((stored_filename, full_path, stat.st_size, stat.st_mtime_ns))
+    return references
+
+
+def _new_name(folder):
+    while True:
+        stamp = datetime.datetime.now(datetime.timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
+        name = f"SFL_Auto_{stamp}-{secrets.token_hex(2)}.db"
+        if not os.path.exists(os.path.join(folder, name)) and not os.path.exists(os.path.join(folder, _list_name(name))):
+            return name
+
+
+def _remove(path, log, warnings):
+    try:
+        os.remove(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        detail = f"Automatic backup cleanup could not delete {os.path.basename(path)} ({describe_error(error)})"
+        log(detail)
+        warnings.append(detail)
+        return False
+
+
+def _clear_leftovers(folder, log):
+    os.makedirs(_files_folder(folder), exist_ok=True)
+    warnings = []
+    for directory in (folder, _files_folder(folder)):
+        for name in os.listdir(directory):
+            if TMP_FILENAME_RE.fullmatch(name):
+                _remove(os.path.join(directory, name), log, warnings)
+    for name in os.listdir(folder):
+        if BACKUP_FILENAME_RE.fullmatch(name) and not os.path.exists(os.path.join(folder, _list_name(name))):
+            _remove(os.path.join(folder, name), log, warnings)
+    return warnings
+
+
+def _committed_lists(folder, log=None):
+    committed = []
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if not LIST_FILENAME_RE.fullmatch(name):
+            continue
+        try:
+            payload = _read_list(os.path.join(folder, name))
+            committed.append((os.path.splitext(name)[0] + ".db", payload))
+        except Exception as error:  # noqa: BLE001 - a backup failure must not escape
+            if log:
+                log(f"Automatic backup list could not be read ({describe_error(error)})")
+    return committed
+
+
+def _latest_list(folder, log):
+    lists = _committed_lists(folder, log)
+    return max(lists, key=lambda item: item[1].get("created_at", ""), default=None)
+
+
+def _same_files(references, previous):
+    old = {entry.get("stored_filename"): entry for entry in previous.get("files", []) if isinstance(entry, dict)}
+    present = [(name, size, mtime) for name, full, size, mtime in references if full]
+    if len(present) != len(old):
+        return False
+    return all(name in old and old[name].get("size") == size and old[name].get("mtime_ns") == mtime
+               for name, size, mtime in present)
+
+
+def _object_present(folder, object_path, size):
+    """A stored file an unchanged photo or document can reuse: named by the
+    stored-file pattern, present, and the listed size."""
+    if not isinstance(object_path, str) or not OBJECT_RE.fullmatch(object_path):
+        return False
+    full = os.path.join(folder, object_path.replace("/", os.sep))
+    return os.path.isfile(full) and os.path.getsize(full) == size
+
+
+def _copy_object(source, destination, expected_hash):
+    temporary = destination + ".tmp"
+    with open(source, "rb") as reader, open(temporary, "wb") as writer:
+        writer.writelines(iter(lambda: reader.read(1024 * 1024), b""))
+        writer.flush()
+        os.fsync(writer.fileno())
+    if _hash_path(temporary) != expected_hash:
+        raise ValueError("stored-file hash verification failed")
+    os.replace(temporary, destination)
+
+
+def create_backup(conn, data_folder, schema_version, log, kind="automatic", force=False, progress=None):
+    """Create one committed automatic full backup, never raising to its caller."""
+    with BACKUP_LOCK:
+        folder = _folder(data_folder)
+        warnings = []
+        try:
+            if kind not in BACKUP_KINDS:
+                raise ValueError("invalid backup kind")
+            os.makedirs(folder, exist_ok=True)
+            warnings.extend(_clear_leftovers(folder, log))
+            references = _referenced_files(conn, data_folder, log)
+            records_hash = _snapshot_hash(conn)
+            latest = _latest_list(folder, log)
+            if not force and latest and latest[1].get("records", {}).get("sha256") == records_hash and _same_files(references, latest[1]):
+                return BackupResult(True, "skipped_unchanged", "backup unchanged", tuple(warnings))
+            extension_data = None
+            if _extension_data_provider is not None:
+                supplied = _extension_data_provider()
+                if supplied is not None:
+                    if not isinstance(supplied, bytes):
+                        raise TypeError("extension data provider must return bytes or None")
+                    extension_data = base64.b64encode(supplied).decode("ascii")
+            old_files = {} if not latest else {item.get("stored_filename"): item for item in latest[1].get("files", [])}
+            entries, missing = [], []
+            copy_total = sum(1 for stored, full, size, mtime in references if full and (
+                not old_files.get(stored) or old_files[stored].get("size") != size
+                or old_files[stored].get("mtime_ns") != mtime
+                or not _object_present(folder, old_files[stored].get("object", ""), size)))
+            copied = 0
+            for stored_filename, full_path, size, mtime_ns in references:
+                if not full_path:
+                    missing.append(stored_filename)
+                    continue
+                prior = old_files.get(stored_filename)
+                changed = (not prior or prior.get("size") != size or prior.get("mtime_ns") != mtime_ns
+                           or not _object_present(folder, prior.get("object", ""), size))
+                if changed:
+                    digest = _hash_path(full_path)
+                    extension = os.path.splitext(stored_filename)[1].lower()
+                    object_name = digest + extension
+                    destination = os.path.join(_files_folder(folder), object_name)
+                    if not os.path.exists(destination):
+                        _copy_object(full_path, destination, digest)
+                    copied += 1
+                    if progress:
+                        progress(copied, copy_total)
+                else:
+                    object_name = prior["object"].split("/", 1)[1]
+                entries.append({"stored_filename": stored_filename, "object": f"files/{object_name}", "size": size, "mtime_ns": mtime_ns})
+            name = _new_name(folder)
+            target = os.path.join(folder, name)
+            temporary = target + ".tmp"
+            started = time.monotonic()
+            storage.current().write_records_backup(conn, temporary)
+            if time.monotonic() - started > launch_backup.BACKUP_TIME_LIMIT_S:
+                raise TimeoutError("backup time limit exceeded")
+            with storage.current().open_records_backup(temporary) as records_conn:
+                checked = launch_backup.check_backup_connection(records_conn, schema_version)
+            if not checked.ok:
+                raise ValueError(checked.detail)
+            os.replace(temporary, target)
+            payload = {
+                "format_version": 1,
+                "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "kind": kind,
+                "app_version": config.APP_VERSION,
+                "schema_version": schema_version,
+                "records": {"name": name, "sha256": records_hash},
+                "files": entries,
+                "missing": missing,
+                "counts": {"firearms": conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0],
+                           "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
+                           "attachments": conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]},
+                "extension_data": extension_data,
+            }
+            temporary_list = os.path.join(folder, _list_name(name) + ".tmp")
+            _write_list(temporary_list, payload)
+            os.replace(temporary_list, os.path.join(folder, _list_name(name)))
+            cleanup_result = cleanup(data_folder, log)
+            warnings += list(cleanup_result.warnings)
+            return BackupResult(True, "saved", "backup saved", tuple(warnings))
+        except Exception as error:  # noqa: BLE001 - a backup failure must not escape
+            detail = f"Automatic backup could not be saved ({describe_error(error)})"
+            log(detail)
+            return BackupResult(False, "failed", detail, tuple(warnings))
+
+
+def check_backup_set(data_folder, name, schema_version):
+    """Verify a committed list, its named objects, and its records copy."""
+    try:
+        if not BACKUP_FILENAME_RE.fullmatch(name):
+            raise ValueError("invalid backup name")
+        folder = _folder(data_folder)
+        payload = _read_list(os.path.join(folder, _list_name(name)))
+        if payload["format_version"] != 1 or payload["kind"] not in BACKUP_KINDS:
+            raise ValueError("backup list has invalid format")
+        if payload["records"].get("name") != name or not re.fullmatch(r"[0-9a-f]{64}", payload["records"].get("sha256", ""), re.ASCII):
+            raise ValueError("backup list has invalid records entry")
+        for entry in payload["files"]:
+            if not isinstance(entry, dict) or not OBJECT_RE.fullmatch(entry.get("object", "")):
+                raise ValueError("backup list names an invalid object")
+            full = os.path.join(folder, entry["object"].replace("/", os.sep))
+            if not os.path.isfile(full) or os.path.getsize(full) != entry.get("size"):
+                raise ValueError("backup object is missing or has the wrong size")
+        with storage.current().open_records_backup(os.path.join(folder, name)) as conn:
+            checked = launch_backup.check_backup_connection(conn, schema_version)
+        if not checked.ok:
+            return BackupResult(False, "failed", checked.detail)
+        return BackupResult(True, "checked", checked.detail)
+    except Exception as error:  # noqa: BLE001 - a backup failure must not escape
+        return BackupResult(False, "failed", f"backup could not be checked ({describe_error(error)})")
+
+
+def select_kept(backups, now, protected=()):
+    """Select names retained by the automatic-backup retention policy."""
+    protected = set(protected)
+    parsed = []
+    for name, created_at in backups:
+        value = datetime.datetime.fromisoformat(created_at)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=now.tzinfo)
+        parsed.append((name, value))
+    parsed.sort(key=lambda item: item[1], reverse=True)
+    keep = set(protected)
+    daily = set()
+    for name, created in parsed:
+        age_days = (now.date() - created.astimezone(now.tzinfo).date()).days
+        if age_days < 7:
+            keep.add(name)
+        elif age_days < 30 and created.astimezone(now.tzinfo).date() not in daily:
+            keep.add(name)
+            daily.add(created.astimezone(now.tzinfo).date())
+    keep.update(name for name, _ in parsed[:10])
+    if len(keep) > 100:
+        protected_daily = set()
+        for name, created in parsed:
+            age_days = (now.date() - created.astimezone(now.tzinfo).date()).days
+            if 7 <= age_days < 30 and name in keep:
+                protected_daily.add(name)
+        for name, _ in reversed(parsed):
+            if len(keep) <= 100:
+                break
+            if name in keep and name not in protected and name not in protected_daily:
+                keep.remove(name)
+    return keep
+
+
+def cleanup(data_folder, log, protected=()):
+    """Prune committed backup sets, then unreferenced stored objects only.
+    Holds BACKUP_LOCK so it never clears a backup still being written."""
+    with BACKUP_LOCK:
+        return _cleanup_locked(data_folder, log, protected)
+
+
+def _cleanup_locked(data_folder, log, protected):
+    folder = _folder(data_folder)
+    warnings = []
+    try:
+        if not os.path.isdir(folder):
+            return BackupResult(True, "cleaned", "no backups")
+        warnings.extend(_clear_leftovers(folder, log))
+        lists = []
+        for name in os.listdir(folder):
+            if LIST_FILENAME_RE.fullmatch(name):
+                try:
+                    lists.append((os.path.splitext(name)[0] + ".db", _read_list(os.path.join(folder, name))))
+                except Exception as error:  # noqa: BLE001 - an unreadable list blocks cleanup
+                    detail = f"Automatic backup cleanup skipped: list could not be read ({describe_error(error)})"
+                    log(detail)
+                    return BackupResult(True, "cleanup_skipped", detail, (detail,))
+        now = datetime.datetime.now().astimezone()
+        keep = select_kept([(name, payload["created_at"]) for name, payload in lists], now, protected)
+        for name, _ in lists:
+            if name not in keep:
+                _remove(os.path.join(folder, _list_name(name)), log, warnings)
+                _remove(os.path.join(folder, name), log, warnings)
+        remaining = [(name, payload) for name, payload in lists if name in keep]
+        referenced = {entry["object"].split("/", 1)[1] for _, payload in remaining for entry in payload["files"]
+                      if isinstance(entry, dict) and OBJECT_RE.fullmatch(entry.get("object", ""))}
+        objects = _files_folder(folder)
+        if os.path.isdir(objects):
+            for name in os.listdir(objects):
+                if (OBJECT_FILENAME_RE.fullmatch(name) or TMP_FILENAME_RE.fullmatch(name)) and name not in referenced:
+                    _remove(os.path.join(objects, name), log, warnings)
+        return BackupResult(True, "cleaned", "cleanup complete", tuple(warnings))
+    except Exception as error:  # noqa: BLE001 - cleanup must not escape
+        detail = f"Automatic backup cleanup failed ({describe_error(error)})"
+        log(detail)
+        return BackupResult(False, "failed", detail, tuple(warnings))
+
+
+def list_backups(data_folder):
+    """Return committed backups newest first, retaining an unreadable entry."""
+    folder = _folder(data_folder)
+    listed = []
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if not LIST_FILENAME_RE.fullmatch(name):
+            continue
+        db_name = os.path.splitext(name)[0] + ".db"
+        try:
+            payload = _read_list(os.path.join(folder, name))
+            listed.append({"name": db_name, "created_at": payload["created_at"], "kind": payload["kind"], "counts": payload["counts"]})
+        except Exception:  # noqa: BLE001 - unreadable lists remain visible
+            listed.append({"name": db_name, "unreadable": True})
+    return sorted(listed, key=lambda item: item.get("created_at", ""), reverse=True)

@@ -76,20 +76,7 @@ def check_backup(path: str, schema_version: int) -> BackupCheck:
     conn = None
     try:
         conn = sqlite3.connect(database_uri(path, "ro"), uri=True, timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        integrity = conn.execute("PRAGMA integrity_check").fetchall()
-        if len(integrity) != 1 or integrity[0][0] != "ok":
-            return BackupCheck(False, False, "integrity check failed")
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version > schema_version:
-            return BackupCheck(True, True, "newer schema passed integrity check")
-        tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        missing = {"firearms", "photos", "attachments", "counters"} - tables
-        if missing:
-            return BackupCheck(False, False, f"missing table {sorted(missing)[0]}")
-        if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            return BackupCheck(False, False, "foreign key check failed")
-        return BackupCheck(True, False, "backup passed checks")
+        return check_backup_connection(conn, schema_version)
     except Exception as error:
         return BackupCheck(False, False, f"backup could not be checked ({describe_error(error)})")
     finally:
@@ -98,6 +85,24 @@ def check_backup(path: str, schema_version: int) -> BackupCheck:
                 conn.close()
             except Exception:
                 pass
+
+
+def check_backup_connection(conn: sqlite3.Connection, schema_version: int) -> BackupCheck:
+    """Check an already-open records copy without changing it."""
+    conn.row_factory = sqlite3.Row
+    integrity = conn.execute("PRAGMA integrity_check").fetchall()
+    if len(integrity) != 1 or integrity[0][0] != "ok":
+        return BackupCheck(False, False, "integrity check failed")
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > schema_version:
+        return BackupCheck(True, True, "newer schema passed integrity check")
+    tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    missing = {"firearms", "photos", "attachments", "counters"} - tables
+    if missing:
+        return BackupCheck(False, False, f"missing table {sorted(missing)[0]}")
+    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        return BackupCheck(False, False, "foreign key check failed")
+    return BackupCheck(True, False, "backup passed checks")
 
 
 def _prune(folder: str) -> None:
