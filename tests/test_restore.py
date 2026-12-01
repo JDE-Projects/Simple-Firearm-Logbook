@@ -123,6 +123,32 @@ def test_clean_backup_inspects_ok_not_blocked(tmp_path, monkeypatch):
     assert preview["created_at"]
 
 
+def test_restore_pick_returns_file_name(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    backup = tmp_path / "my logbook.zip"
+    _build_backup(tmp_path, monkeypatch, source_dir, backup)
+    monkeypatch.setattr(paths, "app_dir", lambda: str(source_dir))
+
+    class Window:
+        def create_file_dialog(self, *_args, **_kwargs):
+            return str(backup)
+
+    result = restore_mod.restore_pick(Window(), lambda _: None)
+
+    assert result["ok"] is True
+    assert result["file_name"] == backup.name
+    restore_mod._cleanup_path(result["staging"], lambda _: None)
+
+
+def test_restore_pick_cancel_has_no_file_name():
+    class Window:
+        def create_file_dialog(self, *_args, **_kwargs):
+            return None
+
+    assert restore_mod.restore_pick(Window(), lambda _: None) == {"ok": True, "cancelled": True}
+
+
 def test_restore_streams_without_whole_file_writes(tmp_path, monkeypatch):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
@@ -326,7 +352,7 @@ def test_schema_version_is_checked_against_the_supplied_version(tmp_path, monkey
 
 
 def _allow_before_restore_backup(api, monkeypatch):
-    """Give api an open logbook and a "Before restore" backup that succeeds,
+    """Give api an open logbook and a Pre-restore backup that succeeds,
     for tests about later steps of restore_commit."""
     api.set_conn(sqlite3.connect(":memory:"))
     monkeypatch.setattr(auto_backup, "create_backup",

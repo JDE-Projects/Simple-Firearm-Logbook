@@ -61,6 +61,8 @@ def restore_pick(window, log, schema_version=config.SCHEMA_VERSION):
         staging_dir = os.path.join(paths.app_dir(), f".sfl_zip_restore_stage-{uuid.uuid4().hex[:8]}")
         os.mkdir(staging_dir)
         outcome = inspect_backup(path, staging_dir, log, schema_version)
+        if outcome.get("ok"):
+            outcome["file_name"] = os.path.basename(path)
         if not outcome.get("ok"):
             _cleanup_path(staging_dir, log)
         return outcome
