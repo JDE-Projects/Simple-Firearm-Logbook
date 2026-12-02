@@ -20,6 +20,7 @@ class PreparedDatabase:
     notices: tuple[str, ...] = ()
     restore_notice: str | None = None
     message: str | None = None
+    first_backup_pending: bool = False
 
 
 def _readwrite_uri(path: str) -> str:
@@ -35,7 +36,8 @@ def _readwrite_connection(path: str) -> sqlite3.Connection:
 
 def _result(api, outcome: str, conn: sqlite3.Connection | None, detail: str,
             notices: tuple[str, ...] = (), restore_notice: str | None = None,
-            failure_message: Callable[[str], str | None] | None = None) -> PreparedDatabase:
+            failure_message: Callable[[str], str | None] | None = None,
+            first_backup_pending: bool = False) -> PreparedDatabase:
     api._log(f"Launch database {outcome}: {detail}")
     message = None
     if outcome != "ready" and failure_message is not None:
@@ -43,13 +45,14 @@ def _result(api, outcome: str, conn: sqlite3.Connection | None, detail: str,
             message = failure_message(outcome)
         except Exception as error:  # noqa: BLE001 - the standard message box still shows.
             api._log(f"Launch database edition message failed ({describe_error(error)})")
-    return PreparedDatabase(outcome, conn, detail, notices, restore_notice, message)
+    return PreparedDatabase(outcome, conn, detail, notices, restore_notice, message, first_backup_pending)
 
 
 def _prepared_result(api, outcome: str, conn: sqlite3.Connection | None, detail: str,
                      notices: tuple[str, ...] = (), restore_notice: str | None = None,
                      finish: Callable[[sqlite3.Connection], None] | None = None,
-                     failure_message: Callable[[str], str | None] | None = None) -> PreparedDatabase:
+                     failure_message: Callable[[str], str | None] | None = None,
+                     first_backup_pending: bool = False) -> PreparedDatabase:
     """Finish a usable launch connection, then return its prepared result."""
     if conn is not None and finish is not None:
         try:
@@ -61,7 +64,7 @@ def _prepared_result(api, outcome: str, conn: sqlite3.Connection | None, detail:
                 f"database finishing step failed ({describe_error(error)})",
                 failure_message=failure_message,
             )
-    return _result(api, outcome, conn, detail, notices, restore_notice, failure_message)
+    return _result(api, outcome, conn, detail, notices, restore_notice, failure_message, first_backup_pending)
 
 
 def _close(conn: sqlite3.Connection | None) -> None:
@@ -186,6 +189,7 @@ def prepare_database(
             except Exception as error:  # noqa: BLE001 - a failed edition check must protect the backup.
                 api._log(f"Launch backup edition record check failed ({describe_error(error)})")
                 core_needs_backup = True
+        first_backup_pending = False
         if not core_needs_backup:
             # A backup of an empty logbook protects nothing and would push
             # real backups out of the rolling set. Not a failure: no notice,
@@ -193,18 +197,31 @@ def prepare_database(
             api._log("Launch backup skipped: no records yet")
             notices = ()
         else:
-            blocked, notices = _take_launch_backup(api, conn, db_path, schema_version, would_change)
-            if blocked is not None:
-                _close(conn)
-                return _prepared_result(
-                    api, "upgrade_blocked", None, blocked, failure_message=failure_message
+            folder = os.path.dirname(db_path)
+            try:
+                has_backup = auto_backup.has_backup(folder, api._log)
+            except Exception as error:  # noqa: BLE001 - a failed check must protect the logbook.
+                api._log(f"Launch backup existing set check failed ({describe_error(error)})")
+                has_backup = True
+            schema_changes = _schema_changes(api, conn, schema_version, would_change)
+            if not has_backup and not schema_changes:
+                first_backup_pending = True
+                notices = ()
+            else:
+                blocked, notices = _take_launch_backup(
+                    api, conn, db_path, schema_version, would_change, schema_changes
                 )
+                if blocked is not None:
+                    _close(conn)
+                    return _prepared_result(
+                        api, "upgrade_blocked", None, blocked, failure_message=failure_message
+                    )
         conn.execute("PRAGMA foreign_keys = ON")
         db.ensure_schema(conn, schema_version)
         restore_service.sweep_stale_staging(api._log)
         return _prepared_result(
             api, "ready", conn, "database recovered, checked, and prepared", notices,
-            finish=finish, failure_message=failure_message,
+            finish=finish, failure_message=failure_message, first_backup_pending=first_backup_pending,
         )
     except sqlite3.DatabaseError as error:
         _close(conn)
@@ -224,11 +241,9 @@ def prepare_database(
         )
 
 
-def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
-                       schema_version: int,
-                       would_change: Callable[[sqlite3.Connection], bool] | None = None) -> tuple[str | None, tuple[str, ...]]:
-    """Take the launch backup. Returns the failure detail when a failed
-    backup must block the schema upgrade (else None), and the notices."""
+def _schema_changes(api, conn: sqlite3.Connection, schema_version: int,
+                    would_change: Callable[[sqlite3.Connection], bool] | None = None) -> bool:
+    """Return whether launch will change the schema, safely favoring a backup."""
     schema_changes = db.schema_would_change(conn, schema_version)
     if schema_changes is False and would_change is not None:
         try:
@@ -236,23 +251,12 @@ def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
         except Exception as error:  # noqa: BLE001 - a failed edition check must protect the backup.
             api._log(f"Launch backup edition schema check failed ({describe_error(error)})")
             schema_changes = True
-    folder = os.path.dirname(db_path)
+    return bool(schema_changes)
+
+
+def _finish_launch_backup(api, folder: str, schema_version: int, existing_names: set[str], backup) -> tuple[str, ...]:
+    """Check a saved launch backup and remove legacy launch backups."""
     backups_folder = os.path.join(folder, config.BACKUPS_DIRNAME)
-    existing_names = {item["name"] for item in auto_backup.list_backups(folder)}
-    backup = auto_backup.create_backup(
-        conn, folder, schema_version, api._log,
-        kind="before_upgrade" if schema_changes else "automatic",
-        force=bool(schema_changes),
-    )
-    if not backup.ok:
-        api._log(f"Launch backup failed: {backup.detail}")
-        if schema_changes:
-            return backup.detail, ()
-        notice = (
-            f"Today's backup of your logbook couldn't be saved to {backups_folder}. "
-            "Your logbook opened normally."
-        )
-        return None, (notice,)
     notices = ()
     if backup.status == "saved":
         saved_names = [item["name"] for item in auto_backup.list_backups(folder)
@@ -281,4 +285,36 @@ def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
         notices = (f"Older backups in {backups_folder} couldn't be cleaned up.",)
     if backup.status == "saved":
         api._log("Launch backup saved")
-    return None, notices
+    return notices
+
+
+def launch_backup_failed_notice(folder: str) -> str:
+    """The notice shown when the launch backup, or the first backup after the
+    window opens, could not be saved."""
+    return (
+        f"Today's backup of your logbook couldn't be saved to {os.path.join(folder, config.BACKUPS_DIRNAME)}. "
+        "Your logbook opened normally."
+    )
+
+
+def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
+                       schema_version: int,
+                       would_change: Callable[[sqlite3.Connection], bool] | None = None,
+                       schema_changes: bool | None = None) -> tuple[str | None, tuple[str, ...]]:
+    """Take the launch backup. Returns the failure detail when a failed
+    backup must block the schema upgrade (else None), and the notices."""
+    if schema_changes is None:
+        schema_changes = _schema_changes(api, conn, schema_version, would_change)
+    folder = os.path.dirname(db_path)
+    existing_names = {item["name"] for item in auto_backup.list_backups(folder)}
+    backup = auto_backup.create_backup(
+        conn, folder, schema_version, api._log,
+        kind="before_upgrade" if schema_changes else "automatic",
+        force=bool(schema_changes),
+    )
+    if not backup.ok:
+        api._log(f"Launch backup failed: {backup.detail}")
+        if schema_changes:
+            return backup.detail, ()
+        return None, (launch_backup_failed_notice(folder),)
+    return None, _finish_launch_backup(api, folder, schema_version, existing_names, backup)

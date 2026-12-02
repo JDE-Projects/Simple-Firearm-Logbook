@@ -1121,7 +1121,7 @@ input[type="radio"]:focus-visible,
 
   <div id="extension-root" style="display:none;"></div>
   <div class="toast" id="toast"></div>
-  <div class="backup-close-overlay" id="backupCloseOverlay"><div>Backing up...</div></div>
+  <div class="backup-close-overlay" id="backupCloseOverlay"><div id="backupCloseOverlayText">Backing up...</div></div>
 
 <script>
 function $(id){ return document.getElementById(id); }
@@ -1144,7 +1144,11 @@ function showToast(msg, info){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = "none"; }, 4500);
 }
-function setBackingUpOverlay(show){
+function setBackingUpOverlayText(text){
+  if (text != null) $("backupCloseOverlayText").textContent = text;
+}
+function setBackingUpOverlay(show, text){
+  setBackingUpOverlayText(text);
   $("backupCloseOverlay").classList.toggle("open", !!show);
 }
 

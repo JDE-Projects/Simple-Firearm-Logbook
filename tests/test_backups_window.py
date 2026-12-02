@@ -318,12 +318,12 @@ class _ImmediateThread:
         self.target()
 
 
-def _close_handler(monkeypatch, tmp_path, window, api):
+def _close_handler(monkeypatch, tmp_path, window, api, first_backup_state=None):
     from sfl import launcher
 
     monkeypatch.setattr(launcher.platform_win, "_save_geometry", lambda *args: None)
     monkeypatch.setattr(launcher.threading, "Thread", _ImmediateThread)
-    return launcher._make_close_handler(window, api, str(tmp_path), _CloseDescription())
+    return launcher._make_close_handler(window, api, str(tmp_path), _CloseDescription(), first_backup_state)
 
 
 def test_1d_22_close_with_no_backup_takes_one_even_when_unchanged(setup, tmp_path, monkeypatch):
@@ -349,6 +349,200 @@ def test_1d_23_close_backup_exception_records_problem_and_closes(setup, tmp_path
     assert window.destroyed == 1
     assert any("Close backup failed" in message for message in api.messages)
     assert auto_backup.read_problem(QUIET)["message"] == auto_backup.FAILED_BACKUP_MESSAGE
+
+
+class _DeferredApi(_CloseApi):
+    def __init__(self, conn):
+        super().__init__()
+        self._conn = conn
+        self.notices = []
+
+    def add_launch_notice(self, notice):
+        self.notices.append(notice)
+
+
+def test_1d_25_deferred_first_backup_shows_progress_and_removes_legacy_files(setup, tmp_path):
+    from sfl import launcher
+
+    old = tmp_path / config.BACKUPS_DIRNAME / "simple_firearm_logbook-20261201-120000-000000.db"
+    old.parent.mkdir()
+    db.open_db(str(old)).close()
+    window, api = _CloseWindow(), _DeferredApi(setup)
+    state = {"running": False, "close_requested": False, "copied": 0, "total": 0}
+
+    launcher._run_first_backup(window, api, str(tmp_path), _CloseDescription(), state)
+
+    assert auto_backup.has_backup(str(tmp_path), QUIET)
+    assert not old.exists()
+    assert any("Backing up your photos and documents..." in script for script in window.scripts)
+    assert window.scripts[-1] == "setBackingUpOverlay(false, null);"
+    assert api.notices == []
+
+
+def test_1d_26_deferred_first_backup_failure_notifies_and_records_once(setup, tmp_path, monkeypatch):
+    from sfl import launcher
+
+    records = []
+    monkeypatch.setattr(
+        auto_backup, "create_backup", lambda *_args, **_kwargs: auto_backup.BackupResult(False, "failed", "no disk")
+    )
+    monkeypatch.setattr(auto_backup, "record_problem", lambda message, _log: records.append(message))
+    monkeypatch.setattr(auto_backup, "read_problem", lambda _log: None)
+    window, api = _CloseWindow(), _DeferredApi(setup)
+
+    launcher._run_first_backup(window, api, str(tmp_path), _CloseDescription(), {"running": False})
+
+    assert window.scripts[-1] == "setBackingUpOverlay(false, null);"
+    assert len(api.notices) == 1
+    assert records == [auto_backup.FAILED_BACKUP_MESSAGE]
+
+
+def test_1d_27_deferred_progress_is_throttled_and_keeps_final_count():
+    from sfl import launcher
+
+    window = _CloseWindow()
+    progress = launcher._backup_progress(window, {}, True)
+    for copied in range(1, 1001):
+        progress(copied, 1000)
+
+    assert len(window.scripts) < 50
+    assert "1000 of 1000" in window.scripts[-1]
+
+
+def test_1d_28_deferred_backup_exception_is_contained(setup, tmp_path, monkeypatch):
+    from sfl import launcher
+
+    monkeypatch.setattr(auto_backup, "create_backup", _raise)
+    window, api = _CloseWindow(), _DeferredApi(setup)
+
+    launcher._run_first_backup(window, api, str(tmp_path), _CloseDescription(), {"running": False})
+
+    assert any("Launch backup failed" in message for message in api.messages)
+    assert window.scripts[-1] == "setBackingUpOverlay(false, null);"
+    assert len(api.notices) == 1
+
+
+def test_1d_29_close_waits_for_first_backup_then_closes_without_another(setup, tmp_path, monkeypatch):
+    window, api = _CloseWindow(), _CloseApi()
+    state = {"running": True, "total": 4, "copied": 2}
+    monkeypatch.setattr(auto_backup, "has_backup", lambda *_args: True)
+    monkeypatch.setattr(auto_backup, "has_changes", lambda *_args: False)
+    create = []
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *_args, **_kwargs: create.append(True))
+    handler = _close_handler(monkeypatch, tmp_path, window, api, state)
+
+    assert handler() is False
+    assert "Finishing the backup, then closing... 2 of 4" in window.scripts[-1]
+    state["running"] = False
+    state["resume_close"]()
+
+    assert create == []
+    assert window.destroyed == 1
+
+
+def test_1d_30_close_after_failed_first_backup_takes_its_own_backup(setup, tmp_path, monkeypatch):
+    window, api = _CloseWindow(), _CloseApi()
+    state = {"running": True, "total": 0, "copied": 0}
+    monkeypatch.setattr(auto_backup, "has_backup", lambda *_args: False)
+    create = []
+
+    def fake_create(*_args, **_kwargs):
+        create.append(True)
+        return auto_backup.BackupResult(True, "saved", "saved")
+
+    monkeypatch.setattr(auto_backup, "create_backup", fake_create)
+    handler = _close_handler(monkeypatch, tmp_path, window, api, state)
+
+    assert handler() is False
+    assert window.scripts[-1] == 'setBackingUpOverlay(true, "Finishing the backup, then closing...");'
+    state["running"] = False
+    state["resume_close"]()
+
+    assert create == [True]
+    assert window.destroyed == 1
+
+
+def test_1d_31_second_close_click_while_waiting_adds_nothing(setup, tmp_path, monkeypatch):
+    window, api = _CloseWindow(), _CloseApi()
+    state = {"running": True, "total": 0, "copied": 0}
+    handler = _close_handler(monkeypatch, tmp_path, window, api, state)
+
+    assert handler() is False
+    assert handler() is False
+
+    assert len(window.scripts) == 1
+    assert window.destroyed == 0
+
+
+def test_1d_32_close_requested_as_first_backup_ends_keeps_cover_and_closes(setup, tmp_path, monkeypatch):
+    from sfl import launcher
+
+    monkeypatch.setattr(auto_backup, "create_backup",
+                        lambda *_args, **_kwargs: auto_backup.BackupResult(True, "skipped_unchanged", "unchanged"))
+    window, api = _CloseWindow(), _DeferredApi(setup)
+    resumed = []
+    state = {"running": True, "close_requested": True, "copied": 0, "total": 0,
+             "resume_close": lambda: resumed.append(True)}
+
+    launcher._run_first_backup(window, api, str(tmp_path), _CloseDescription(), state)
+
+    assert resumed == [True]
+    assert state["running"] is False
+    assert "setBackingUpOverlay(false, null);" not in window.scripts
+
+
+class _RecordingThread:
+    started = []
+
+    def __init__(self, target=None, args=(), **_kwargs):
+        self.target, self.args = target, args
+
+    def start(self):
+        _RecordingThread.started.append(self.args[-1].get("running"))
+
+
+class _LoadedApi:
+    def __init__(self):
+        self.flushed = 0
+
+    def flush_debug_warnings(self):
+        self.flushed += 1
+
+
+def test_1d_33_result_without_pending_field_starts_no_first_backup(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from sfl import launcher
+
+    _RecordingThread.started = []
+    monkeypatch.setattr(launcher.threading, "Thread", _RecordingThread)
+    api = _LoadedApi()
+    prepared = SimpleNamespace(outcome="ready", conn=None, notices=())
+
+    launcher._make_page_loaded_handler(_CloseWindow(), api, str(tmp_path), _CloseDescription(), prepared, {})()
+
+    assert api.flushed == 1
+    assert _RecordingThread.started == []
+
+
+def test_1d_34_pending_first_backup_starts_once_marked_running(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from sfl import launcher
+
+    _RecordingThread.started = []
+    monkeypatch.setattr(launcher.threading, "Thread", _RecordingThread)
+    api = _LoadedApi()
+    state = {"running": False}
+    handler = launcher._make_page_loaded_handler(
+        _CloseWindow(), api, str(tmp_path), _CloseDescription(), SimpleNamespace(first_backup_pending=True), state
+    )
+
+    handler()
+    handler()
+
+    assert api.flushed == 2
+    assert _RecordingThread.started == [True]
 
 
 def test_1d_24_delete_all_scan_failure_is_reported(setup, tmp_path, monkeypatch):

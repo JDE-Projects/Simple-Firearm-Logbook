@@ -27,7 +27,15 @@ def _prepared(path):
 
 def _backup_names(path):
     folder = path.parent / config.BACKUPS_DIRNAME
-    return sorted(item.name for item in folder.iterdir() if item.suffix == ".db")
+    return sorted(item.name for item in folder.glob("*.db")) if folder.exists() else []
+
+
+def _commit_first_backup(path):
+    conn = sqlite3.connect(path)
+    try:
+        assert auto_backup.create_backup(conn, str(path.parent), config.SCHEMA_VERSION, lambda _: None).ok
+    finally:
+        conn.close()
 
 
 def test_check_backup_accepts_good_database(tmp_path):
@@ -84,7 +92,7 @@ def test_check_backup_accepts_newer_database_on_integrity_alone(tmp_path):
     assert checked.newer is True
 
 
-def test_normal_launch_creates_checked_backup(tmp_path):
+def test_normal_launch_defers_first_checked_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
 
@@ -92,19 +100,17 @@ def test_normal_launch_creates_checked_backup(tmp_path):
 
     assert result.outcome == "ready"
     result.conn.close()
-    names = _backup_names(path)
-    assert len(names) == 1
-    assert auto_backup.BACKUP_FILENAME_RE.fullmatch(names[0])
-    assert auto_backup.check_backup_set(str(path.parent), names[0], config.SCHEMA_VERSION).ok
+    assert result.first_backup_pending is True
+    assert _backup_names(path) == []
 
 
-def test_six_unchanged_launches_keep_one_automatic_backup(tmp_path):
+def test_six_launches_without_the_deferred_worker_keep_no_automatic_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
     for _ in range(6):
         result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
         result.conn.close()
-    assert len(_backup_names(path)) == 1
+    assert _backup_names(path) == []
 
 
 def test_rejected_backup_never_prunes_existing_set(tmp_path, monkeypatch):
@@ -180,9 +186,7 @@ def test_backup_timeout_aborts_and_leaves_no_final_file(tmp_path, monkeypatch):
 def test_five_good_backups_survive_a_later_damaged_launch(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
-    for _ in range(5):
-        result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
-        result.conn.close()
+    _commit_first_backup(path)
     before = _backup_names(path)
     path.write_bytes(b"not SQLite")
 
@@ -215,6 +219,11 @@ def test_failed_backup_before_upgrade_blocks_without_changing_database(tmp_path,
 def test_failed_ordinary_backup_warns_but_opens(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
+    _commit_first_backup(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET make='changed'")
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(
         auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "full")
     )
@@ -229,6 +238,11 @@ def test_failed_ordinary_backup_warns_but_opens(tmp_path, monkeypatch):
 def test_prune_failure_warns_but_opens(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
+    _commit_first_backup(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET make='changed'")
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(
         auto_backup,
         "create_backup",

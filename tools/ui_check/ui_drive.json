@@ -98,6 +98,11 @@
       "fixture": "tools/ui_check/fixture_launch_backup.py",
       "timeout_s": 120
     },
+    "first-backup": {
+      "script": "tools/ui_check/first_backup.js",
+      "fixture": "tools/ui_check/fixture_first_backup.py",
+      "timeout_s": 120
+    },
     "launch-restore": {
       "script": "tools/ui_check/launch_restore.js",
       "fixture": "tools/ui_check/fixture_launch_restore.py",

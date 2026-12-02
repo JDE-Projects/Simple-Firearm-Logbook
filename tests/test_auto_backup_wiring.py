@@ -37,26 +37,32 @@ def _automatic_names(folder):
     return [item["name"] for item in auto_backup.list_backups(str(folder))]
 
 
-def test_1_launch_unchanged_skips_without_notice(tmp_path):
+def _commit_first_backup(path):
+    conn = sqlite3.connect(path)
+    try:
+        assert auto_backup.create_backup(conn, str(path.parent), config.SCHEMA_VERSION, lambda _: None).ok
+    finally:
+        conn.close()
+
+
+def test_1_first_launch_defers_without_notice(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
-    first = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
-    first.conn.close()
-
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
 
-    assert result.outcome == "ready" and result.notices == ()
-    assert len(_automatic_names(tmp_path)) == 1
+    assert result.outcome == "ready" and result.notices == () and result.first_backup_pending
+    assert not _automatic_names(tmp_path)
     result.conn.close()
 
 
 def test_2_launch_change_saves_new_automatic_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
-    first = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
-    first.conn.execute("UPDATE firearms SET make='changed'")
-    first.conn.commit()
-    first.conn.close()
+    _commit_first_backup(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET make='changed'")
+    conn.commit()
+    conn.close()
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
 
@@ -67,8 +73,7 @@ def test_2_launch_change_saves_new_automatic_backup(tmp_path):
 def test_3_launch_schema_change_forces_before_upgrade_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
-    first = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
-    first.conn.close()
+    _commit_first_backup(path)
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION, would_change=lambda _: True)
 
@@ -81,6 +86,7 @@ def test_3_launch_schema_change_forces_before_upgrade_backup(tmp_path):
 def test_4_launch_schema_change_failure_blocks_upgrade(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
+    _commit_first_backup(path)
     monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "full"))
 
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION, would_change=lambda _: True)
@@ -91,8 +97,13 @@ def test_4_launch_schema_change_failure_blocks_upgrade(tmp_path, monkeypatch):
 def test_5_launch_ordinary_failure_opens_with_notice(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
+    _commit_first_backup(path)
     monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: auto_backup.BackupResult(False, "failed", "full"))
 
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET make='cleanup'")
+    conn.commit()
+    conn.close()
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
 
     assert result.outcome == "ready" and "couldn't be saved" in result.notices[0]
@@ -102,13 +113,17 @@ def test_5_launch_ordinary_failure_opens_with_notice(tmp_path, monkeypatch):
 def test_6_launch_cleans_legacy_backups_only_after_check(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)
+    _commit_first_backup(path)
     folder = tmp_path / config.BACKUPS_DIRNAME
-    folder.mkdir()
     legacy = folder / "simple_firearm_logbook-20260101-000000-000000.db"
     temporary = legacy.with_suffix(".db.tmp")
     legacy.write_bytes(b"old")
     temporary.write_bytes(b"old")
 
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET make='cleanup'")
+    conn.commit()
+    conn.close()
     result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
     result.conn.close()
     assert not legacy.exists() and not temporary.exists()
@@ -235,7 +250,7 @@ def test_13_close_change_shows_overlay_saves_and_then_allows_close(monkeypatch):
     monkeypatch.setattr(launcher.threading, "Thread", ImmediateThread)
     closing = launcher._make_close_handler(window, api, "data", _Description())
 
-    assert closing() is False and window.scripts == ["setBackingUpOverlay(true);"] and window.destroyed == 1
+    assert closing() is False and window.scripts == ['setBackingUpOverlay(true, "Backing up...");'] and window.destroyed == 1
     assert saved and closing() is True
 
 

@@ -382,14 +382,15 @@ def test_failing_finish_closes_restored_connection_and_keeps_restore_record(tmp_
     "edition_check",
     [lambda _conn: True, lambda _conn: (_ for _ in ()).throw(RuntimeError("broken check"))],
 )
-def test_edition_backup_check_takes_backup_for_empty_logbook(tmp_path, edition_check):
+def test_edition_backup_check_defers_first_backup_for_empty_logbook(tmp_path, edition_check):
     path = tmp_path / config.DB_FILENAME
     open_db(str(path)).close()
 
     _, result = _prepare_with_options(path, needs_backup=edition_check)
 
     assert result.outcome == "ready"
-    assert len(_backups(tmp_path)) == 1
+    assert _backups(tmp_path) == []
+    assert result.first_backup_pending is True
     result.conn.close()
 
 
@@ -444,23 +445,57 @@ def test_empty_logbook_skips_launch_backup(tmp_path):
     assert result.outcome == "ready"
     assert result.notices == ()
     assert _backups(tmp_path) == []
+    assert result.first_backup_pending is False
     assert "Launch backup skipped: no records yet" in api.messages
     result.conn.close()
 
 
-def test_one_firearm_takes_launch_backup(tmp_path):
+def test_one_firearm_defers_first_launch_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _add_firearm(path)
 
     api, result = _prepare(path)
 
     assert result.outcome == "ready"
-    assert len(_backups(tmp_path)) == 1
-    assert "Launch backup saved" in api.messages
+    assert _backups(tmp_path) == []
+    assert result.first_backup_pending is True
     result.conn.close()
 
 
-def test_emptied_logbook_that_issued_numbers_takes_launch_backup(tmp_path):
+def test_schema_change_takes_before_upgrade_backup_at_launch(tmp_path):
+    path = tmp_path / config.DB_FILENAME
+    _add_firearm(path)
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA user_version = 0")
+    conn.commit()
+    conn.close()
+
+    _, result = _prepare(path)
+
+    assert len(_backups(tmp_path)) == 1
+    assert result.first_backup_pending is False
+    result.conn.close()
+
+
+def test_existing_backup_keeps_normal_launch_backup(tmp_path):
+    path = tmp_path / config.DB_FILENAME
+    _add_firearm(path)
+    first = open_db(str(path))
+    assert auto_backup.create_backup(first, str(tmp_path), config.SCHEMA_VERSION, lambda _: None).ok
+    first.close()
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE firearms SET model='Changed'")
+    conn.commit()
+    conn.close()
+
+    _, result = _prepare(path)
+
+    assert len(_backups(tmp_path)) == 2
+    assert result.first_backup_pending is False
+    result.conn.close()
+
+
+def test_emptied_logbook_that_issued_numbers_defers_first_backup(tmp_path):
     path = tmp_path / config.DB_FILENAME
     _add_firearm(path)
     conn = sqlite3.connect(path)
@@ -471,7 +506,8 @@ def test_emptied_logbook_that_issued_numbers_takes_launch_backup(tmp_path):
     _, result = _prepare(path)
 
     assert result.outcome == "ready"
-    assert len(_backups(tmp_path)) == 1
+    assert _backups(tmp_path) == []
+    assert result.first_backup_pending is True
     result.conn.close()
 
 
@@ -496,7 +532,7 @@ def test_old_version_empty_logbook_upgrades_without_backup(tmp_path, monkeypatch
     result.conn.close()
 
 
-def test_failed_record_check_takes_launch_backup(tmp_path, monkeypatch):
+def test_failed_record_check_defers_first_backup(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     open_db(str(path)).close()
 
@@ -508,6 +544,21 @@ def test_failed_record_check_takes_launch_backup(tmp_path, monkeypatch):
     api, result = _prepare(path)
 
     assert result.outcome == "ready"
-    assert len(_backups(tmp_path)) == 1
+    assert _backups(tmp_path) == []
+    assert result.first_backup_pending is True
     assert "Launch backup record check failed (OperationalError)" in api.messages
+    result.conn.close()
+
+
+def test_failed_existing_backup_check_takes_launch_backup(tmp_path, monkeypatch):
+    path = tmp_path / config.DB_FILENAME
+    _add_firearm(path)
+    monkeypatch.setattr(
+        startup.auto_backup, "has_backup", lambda *_args: (_ for _ in ()).throw(OSError("no access"))
+    )
+
+    _, result = _prepare(path)
+
+    assert len(_backups(tmp_path)) == 1
+    assert result.first_backup_pending is False
     result.conn.close()
