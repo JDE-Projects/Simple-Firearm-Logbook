@@ -20,6 +20,9 @@ export default async function smoke(helpers) {
   await waitFor("typeof api === 'function' && api() && typeof api().get_config === 'function'", 10000);
   const cfg = await evaluate("api().get_config()");
   check("get_config answers over the real bridge", !!cfg && cfg.ok === true, JSON.stringify(cfg));
+  // The fixture's logbook has no automatic backup yet, so the first full
+  // backup runs behind the cover right after the page loads.
+  await waitFor("!document.getElementById('backupCloseOverlay').classList.contains('open')", 30000);
   await click("#menu-help");
   await click('[data-menu-item="about"]');
   await waitFor("document.getElementById('aboutModalScrim').classList.contains('open')", 5000);

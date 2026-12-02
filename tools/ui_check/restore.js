@@ -2,10 +2,9 @@
 // live logbook with two firearms and a backup zip holding only the first,
 // and fills in the Windows Open dialog with the backup's path when it
 // appears. Drives the real restore: pick the file, check the preview,
-// restore without a backup first, and confirm the logbook now matches the
-// backup.
+// restore, and confirm the logbook now matches the backup.
 //
-// Does not cover: "Yes, back up first" (a Save dialog) or a failed restore.
+// Does not cover: a failed restore.
 
 export default async function restore(helpers) {
   const { click, evaluate, waitFor, check, screenshot, fixture } = helpers;
@@ -29,20 +28,22 @@ export default async function restore(helpers) {
     .then(() => true).catch(() => false);
   check("choosing the backup opens its preview", previewShown,
     await evaluate("document.getElementById('restore-err').textContent"));
+  const confirmation = await evaluate("({title: document.getElementById('restoreModalTitle').textContent, message: document.getElementById('restoreModalMsg').textContent})");
+  check("the zip confirmation names the selected file", confirmation.title === "Restore this backup?" && confirmation.message.includes("backup file ui-check-backup.zip"), JSON.stringify(confirmation));
+  check("the confirmation says a Pre-restore backup is taken first", confirmation.message.includes("saved as a Pre-restore backup first"), confirmation.message);
   const summary = await evaluate("document.getElementById('restoreSummary').textContent");
-  check("the preview counts the backup's one firearm", summary.includes("1 firearm(s)"), summary);
+  check("the preview counts the backup's one firearm", summary.includes("1 firearm,"), summary);
   check("the preview shows the backup date as YYYY-MM-DD HH:MM",
     /Backup made \d{4}-\d{2}-\d{2} \d{2}:\d{2} with/.test(summary), summary);
   await screenshot("restore-preview");
 
-  // b) restore without a backup first.
+  // b) restore.
   await click("#restoreProceedBtn");
-  await waitFor("document.getElementById('restoreBackupFirstModalScrim').classList.contains('open')", 5000);
-  await click("button[onclick=\"restoreBackupFirstChoice('no')\"]");
   const done = await waitFor("document.getElementById('restore-done-note').style.display === 'block'", 20000)
     .then(() => true).catch(() => false);
   const doneText = await evaluate("document.getElementById('restore-done-note').textContent || document.getElementById('restore-err').textContent");
   check("the restore completes", done, doneText);
+  check("the done note says how to undo with the Pre-restore backup", doneText.includes("saved as a Pre-restore backup") && doneText.includes("File > Restore a backup"), doneText);
   const toast = await evaluate("(() => { const t = document.getElementById('toast'); return t.style.display + '|' + t.textContent; })()");
   check("a successful restore shows no error banner", !toast.startsWith("block"), toast);
   await screenshot("restore-done");
@@ -52,4 +53,11 @@ export default async function restore(helpers) {
   const after = await makes();
   check("the logbook matches the backup after restoring",
     after.length === 1 && after[0] === "Smith & Wesson 686", JSON.stringify(after));
+
+  await click("#menu-file");
+  await click('[data-menu-item="restore"]');
+  await waitFor("document.getElementById('restoreAutomaticList').style.display === ''", 5000);
+  const firstBackup = await evaluate("document.querySelector('#restoreAutomaticList .backup-row-title')?.textContent || ''");
+  check("the new Pre-restore backup is first in the list", firstBackup.startsWith("Pre-restore,"), firstBackup);
+  await evaluate("closeRestoreModal(); true");
 }

@@ -7,6 +7,11 @@ import sqlite3
 import tempfile
 
 
+def _fsync_file(path) -> None:
+    with open(path, "rb+") as file:
+        os.fsync(file.fileno())
+
+
 class Storage:
     """Plain-file storage used when an embedding app does not supply its own."""
 
@@ -101,6 +106,50 @@ class Storage:
         fallback holds snapshot_db_bytes in memory and never writes it to a
         file, so an embedding storage's plain database bytes stay off disk."""
         yield io.BytesIO(self.snapshot_db_bytes(conn))
+
+    def write_records_backup(self, conn, dest_path) -> None:
+        """Write a durable, consistent records copy for an automatic backup."""
+        target = sqlite3.connect(dest_path)
+        try:
+            conn.backup(target)
+        finally:
+            target.close()
+        _fsync_file(dest_path)
+
+    def backup_key_marker(self) -> str:
+        """Return the marker needed to open backups written with the current key."""
+        return ""
+
+    def write_backup_details(self, path, data: bytes) -> None:
+        """Write the key-protected automatic-backup details."""
+        self.write_bytes(path, data)
+
+    def read_backup_details(self, path, key_marker) -> bytes:
+        """Read automatic-backup details or raise when the key does not match."""
+        if key_marker != self.backup_key_marker():
+            raise ValueError("backup key does not match")
+        return self.read_bytes(path)
+
+    @contextlib.contextmanager
+    def open_records_backup(self, path, key_marker=None):
+        """Open a records backup read-only for validation or restoration."""
+        from sfl.services.launch_backup import database_uri
+
+        conn = sqlite3.connect(database_uri(path, "ro"), uri=True, timeout=5.0)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def restore_records_backup(self, src_path, dest_path, key_marker) -> None:
+        """Write a records backup as the live-format database at dest_path."""
+        shutil.copyfile(src_path, dest_path)
+        _fsync_file(dest_path)
+
+    def restore_stored_file(self, src_path, dest_path, key_marker) -> None:
+        """Write a backed-up stored file in its live format at dest_path."""
+        shutil.copyfile(src_path, dest_path)
+        _fsync_file(dest_path)
 
 
 class PlainFileStorage(Storage):

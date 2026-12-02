@@ -40,7 +40,7 @@ export default async function menuBar(helpers) {
   check("the File dropdown is a menu labelled by its button",
     shape.menu[0] === "menu" && shape.menu[1] === "menu-file", JSON.stringify(shape.menu));
   const expected = [
-    "backup:menuitem:Back up logbook…", "restore:menuitem:Restore from backup…", "|",
+    "backup:menuitem:Backups", "restore:menuitem:Restore a backup…", "|",
     "import:menuitem:Import from CSV…", "export:menuitem:Export all…", "|", "exit:menuitem:ExitAlt+F4",
   ];
   check("File lists its items in order", JSON.stringify(shape.items) === JSON.stringify(expected), JSON.stringify(shape.items));
@@ -176,9 +176,14 @@ export default async function menuBar(helpers) {
   const restoreView = await evaluate("({list: document.getElementById('listWrap').style.display, detail: document.getElementById('detailWrap').style.display, msg: document.getElementById('restoreModalMsg').textContent})");
   check("Restore from a firearm's page goes to the list first",
     restoreView.list === "flex" && restoreView.detail === "none", JSON.stringify(restoreView));
-  check("the restore dialog names the File menu item",
-    restoreView.msg.includes("File > Back up logbook"), restoreView.msg);
+  check("the restore dialog explains automatic protection before a restore",
+    restoreView.msg.includes("backed up first"), restoreView.msg);
   await evaluate("closeRestoreModal(); true");
+
+  await click("#menu-help");
+  const helpItems = await evaluate("Array.from(document.getElementById('menu-dropdown-help').children).map(el => el.getAttribute('role') === 'separator' ? '|' : el.dataset.menuItem + ':' + el.textContent)");
+  check("Help calls the update command Check for updates", helpItems.includes("check-updates:Check for updates"), JSON.stringify(helpItems));
+  await press("Escape");
 
   await click("#menu-settings");
   await click('[data-menu-item="theme-light"]');
@@ -235,9 +240,12 @@ export default async function menuBar(helpers) {
 
   await click("#menu-file");
   await click('[data-menu-item="backup"]');
+  const backupsOpen = await waitFor(isOpen("backupsModalScrim"), 5000).then(() => true, () => false);
+  check("Backups opens its window", backupsOpen, "");
+  await click("#backupsManualBtn");
   const backedUp = await waitFor(isOpen("backupResultModalScrim"), 45000).then(() => true, () => false);
   const result = await evaluate("({title: document.getElementById('backupResultTitle').textContent, path: document.getElementById('backupResultPath').textContent})");
-  check("Back up logbook saves a backup through the Save dialog",
+  check("Save a backup saves a backup through the Save dialog",
     backedUp && result.title === "Backup complete" && result.path.replace(/\//g, "\\").toLowerCase() === fixture.backup_path.toLowerCase(), JSON.stringify(result));
   await screenshot("menu-backup-done");
   if (backedUp) await evaluate("closeBackupResultModal(); true");

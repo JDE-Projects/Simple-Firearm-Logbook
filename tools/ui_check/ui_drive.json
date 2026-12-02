@@ -29,6 +29,16 @@
       "fixture": "tools/ui_check/fixture_restore.py",
       "timeout_s": 120
     },
+    "restore-automatic": {
+      "script": "tools/ui_check/restore_automatic.js",
+      "fixture": "tools/ui_check/fixture_restore_automatic.py",
+      "timeout_s": 120
+    },
+    "backups-window": {
+      "script": "tools/ui_check/backups_window.js",
+      "fixture": "tools/ui_check/fixture_backups_window.py",
+      "timeout_s": 120
+    },
     "csv-import": {
       "script": "tools/ui_check/csv_import.js",
       "fixture": "tools/ui_check/fixture_csv_import.py",
@@ -88,6 +98,21 @@
       "fixture": "tools/ui_check/fixture_launch_backup.py",
       "timeout_s": 120
     },
+    "first-backup": {
+      "script": "tools/ui_check/first_backup.js",
+      "fixture": "tools/ui_check/fixture_first_backup.py",
+      "timeout_s": 120
+    },
+    "first-backup-close": {
+      "script": "tools/ui_check/first_backup_close.js",
+      "fixture": "tools/ui_check/fixture_first_backup_close.py",
+      "timeout_s": 120
+    },
+    "reopen-close-count": {
+      "script": "tools/ui_check/reopen_close_count.js",
+      "fixture": "tools/ui_check/fixture_reopen_close_count.py",
+      "timeout_s": 120
+    },
     "launch-restore": {
       "script": "tools/ui_check/launch_restore.js",
       "fixture": "tools/ui_check/fixture_launch_restore.py",
@@ -137,6 +162,21 @@
       "script": "tools/ui_check/menu_bar.js",
       "fixture": "tools/ui_check/fixture_menu_bar.py",
       "timeout_s": 180
+    },
+    "close-backup": {
+      "script": "tools/ui_check/close_backup.js",
+      "fixture": "tools/ui_check/fixture_close_backup.py",
+      "timeout_s": 120
+    },
+    "close-unchanged": {
+      "script": "tools/ui_check/close_unchanged.js",
+      "fixture": "tools/ui_check/fixture_close_backup.py",
+      "timeout_s": 120
+    },
+    "photo-picker": {
+      "script": "tools/ui_check/photo_picker.js",
+      "fixture": "tools/ui_check/fixture_photo_picker.py",
+      "timeout_s": 120
     },
     "menu-alt-keys": {
       "script": "tools/ui_check/menu_alt_keys.js",

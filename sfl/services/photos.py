@@ -19,6 +19,8 @@ from sfl.images import (
 )
 from sfl import storage
 
+IMAGE_FILE_TYPES = ("Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff)",)
+
 
 def _get_photos(conn, firearm_id) -> list:
     rows = conn.execute(
@@ -133,10 +135,15 @@ def _photo_import_result(conn, firearm_id, added, fail_counts):
     return result
 
 
-def add_photos(conn, window, log, firearm_id):
-    """Opens a native multi-select file picker, copies each chosen image
-    into photos\\ under the {lognum}_{seq} naming scheme, and inserts a
-    row per photo. The first photo added becomes primary if none is set."""
+def pick_photos(window, log):
+    """Open the native photo picker and return its selection, if any."""
+    return window.create_file_dialog(
+        webview.FileDialog.OPEN, allow_multiple=True, file_types=IMAGE_FILE_TYPES,
+    )
+
+
+def import_picked_photos(conn, log, firearm_id, picked):
+    """Import paths returned by :func:`pick_photos` into a firearm."""
     from sfl.services.firearms import _get_firearm_row
 
     written_paths = []
@@ -144,14 +151,7 @@ def add_photos(conn, window, log, firearm_id):
         row = _get_firearm_row(conn, firearm_id)
         if row is None:
             return {"ok": False, "error": "That firearm no longer exists."}
-        result = window.create_file_dialog(
-            webview.FileDialog.OPEN,
-            allow_multiple=True,
-            file_types=("Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff)",),
-        )
-        if not result:
-            return {"ok": True, "cancelled": True}
-        source_paths = list(result) if isinstance(result, (list, tuple)) else [result]
+        source_paths = list(picked) if isinstance(picked, (list, tuple)) else [picked]
 
         cur = conn.cursor()
         seq = cur.execute(
@@ -204,6 +204,14 @@ def add_photos(conn, window, log, firearm_id):
                 pass
         log(f"add_photos failed ({describe_error(e)})")
         return {"ok": False, "error": "Couldn't add the photo(s)."}
+
+
+def add_photos(conn, window, log, firearm_id):
+    """Pick photos, then import them for a firearm."""
+    picked = pick_photos(window, log)
+    if not picked:
+        return {"ok": True, "cancelled": True}
+    return import_picked_photos(conn, log, firearm_id, picked)
 
 
 def add_photos_from_data(conn, log, firearm_id, files):
