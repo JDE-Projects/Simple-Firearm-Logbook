@@ -331,6 +331,8 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 .form-grid { display:grid; grid-template-columns: 1fr 1fr; gap:0 14px; }
 .form-grid .fld.span2 { grid-column: 1 / -1; }
 .err { color:var(--red); font-size:12px; margin-top:-6px; margin-bottom:10px; min-height:1em; }
+/* Form error lines keep their space so a form doesn't jump. The restore window's takes none until it has text, so the preview has no gap. */
+#restore-err:empty { display:none; }
 
 /* ---- modal (solid dimmed overlay, no blur) ---- */
 .modal-scrim { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:80;

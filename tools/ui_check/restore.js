@@ -35,6 +35,15 @@ export default async function restore(helpers) {
   check("the preview counts the backup's one firearm", summary.includes("1 firearm,"), summary);
   check("the preview shows the backup date as YYYY-MM-DD HH:MM",
     /Backup made \d{4}-\d{2}-\d{2} \d{2}:\d{2} with/.test(summary), summary);
+  const errBox = "(() => { const e = document.getElementById('restore-err'); return {display: getComputedStyle(e).display, height: e.offsetHeight}; })()";
+  const emptyErr = await evaluate(errBox);
+  check("the empty error line takes no space in the preview",
+    emptyErr.display === "none" && emptyErr.height === 0, JSON.stringify(emptyErr));
+  await evaluate("document.getElementById('restore-err').textContent = 'ui-check error'; true");
+  const setErr = await evaluate(errBox);
+  check("the error line shows once it has text",
+    setErr.display !== "none" && setErr.height > 0, JSON.stringify(setErr));
+  await evaluate("document.getElementById('restore-err').textContent = ''; true");
   await screenshot("restore-preview");
 
   // b) restore.
