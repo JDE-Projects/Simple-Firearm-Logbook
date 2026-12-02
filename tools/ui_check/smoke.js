@@ -104,7 +104,19 @@ export default async function smoke(helpers) {
   await click("button[onclick='showListView()']");
   await click("button[onclick='openAddFirearmModal()']");
   await waitFor("document.getElementById('firearmModalScrim').classList.contains('open')", 5000);
+  // The dialog focuses Make on its own a moment after it opens. Typing before
+  // that setup finishes has dropped the text, so wait for it, then confirm
+  // the text landed: a miss fails here plainly instead of as a save timeout.
+  const makeReady = await waitFor(
+    "document.activeElement === document.getElementById('ff-make') && document.getElementById('ff-make').value === ''", 5000)
+    .then(() => true).catch(() => false);
+  check("the Add firearm dialog focuses an empty Make box", makeReady,
+    await evaluate("(document.activeElement && document.activeElement.id) + ' / ' + JSON.stringify(document.getElementById('ff-make').value)"));
+  if (!makeReady) return;
   await type("#ff-make", "Ruger");
+  const makeValue = await evaluate("document.getElementById('ff-make').value");
+  check("the typed make lands in the Make box", makeValue === "Ruger", JSON.stringify(makeValue));
+  if (makeValue !== "Ruger") return;
   await type("#ff-model", "");
   await click("#firearmModalScrim .btn.primary");
   const errShown = await waitFor("document.getElementById('ff-err').textContent.trim().length > 0", 5000)
