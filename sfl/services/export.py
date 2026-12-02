@@ -12,7 +12,7 @@ from sfl import config, paths
 from sfl import storage
 from sfl.debug_log import describe_error
 from sfl.csv_export import _build_csv_text
-from sfl.db import _firearm_row_to_dict
+from sfl.db import _firearm_row_to_dict, connection_lock, resolve_connection
 from sfl.render_html import _build_full_report_html, _write_single_export_html
 from sfl.services.attachments import _get_attachments
 from sfl.services.firearms import _get_firearm_row
@@ -24,12 +24,14 @@ def export_single_html(conn, window, log, firearm_id):
     """Self-contained single-firearm export: one HTML file with photos
     embedded as base64 data URIs, so it can be opened or shared standalone."""
     try:
-        row = _get_firearm_row(conn, firearm_id)
-        if row is None:
-            return {"ok": False, "error": "That firearm no longer exists."}
-        f = _firearm_row_to_dict(row)
-        photos = _get_photos(conn, firearm_id)
-        attachments = _get_attachments(conn, firearm_id)
+        with connection_lock():
+            conn = resolve_connection(conn)
+            row = _get_firearm_row(conn, firearm_id)
+            if row is None:
+                return {"ok": False, "error": "That firearm no longer exists."}
+            f = _firearm_row_to_dict(row)
+            photos = _get_photos(conn, firearm_id)
+            attachments = _get_attachments(conn, firearm_id)
         default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']}.html")
         result = window.create_file_dialog(
             webview.FileDialog.SAVE, save_filename=default_name, file_types=("HTML Files (*.html)",)
@@ -59,12 +61,14 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
     files. Shared by the standalone export action and the delete flow's
     'Export a zip first' option."""
     try:
-        row = _get_firearm_row(conn, firearm_id)
-        if row is None:
-            return {"ok": False, "error": "That firearm no longer exists."}
-        f = _firearm_row_to_dict(row)
-        photos = _get_photos(conn, firearm_id)
-        attachments = _get_attachments(conn, firearm_id)
+        with connection_lock():
+            conn = resolve_connection(conn)
+            row = _get_firearm_row(conn, firearm_id)
+            if row is None:
+                return {"ok": False, "error": "That firearm no longer exists."}
+            f = _firearm_row_to_dict(row)
+            photos = _get_photos(conn, firearm_id)
+            attachments = _get_attachments(conn, firearm_id)
         default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']} export.zip")
         result = window.create_file_dialog(
             webview.FileDialog.SAVE, save_filename=default_name, file_types=("ZIP Files (*.zip)",)
@@ -114,27 +118,29 @@ def export_full(conn, window, log, photo_depth="primary"):
     try:
         if photo_depth not in ("primary", "all", "none"):
             photo_depth = "primary"
-        rows = conn.execute("SELECT * FROM firearms ORDER BY log_number").fetchall()
-        firearms = [_firearm_row_to_dict(r) for r in rows]
+        with connection_lock():
+            conn = resolve_connection(conn)
+            rows = conn.execute("SELECT * FROM firearms ORDER BY log_number").fetchall()
+            firearms = [_firearm_row_to_dict(r) for r in rows]
 
-        photos_by_firearm = {}
-        attachments_by_firearm = {}
-        files_to_include = []
-        for fd in firearms:
-            photos = _get_photos(conn, fd["id"])
-            if photo_depth == "none":
-                chosen = []
-            elif photo_depth == "primary":
-                primary = [p for p in photos if p["is_primary"]]
-                chosen = primary[:1] if primary else (photos[:1] if photos else [])
-            else:
-                chosen = photos
-            photos_by_firearm[fd["id"]] = chosen
-            files_to_include.extend(p["filename"] for p in chosen)
+            photos_by_firearm = {}
+            attachments_by_firearm = {}
+            files_to_include = []
+            for fd in firearms:
+                photos = _get_photos(conn, fd["id"])
+                if photo_depth == "none":
+                    chosen = []
+                elif photo_depth == "primary":
+                    primary = [p for p in photos if p["is_primary"]]
+                    chosen = primary[:1] if primary else (photos[:1] if photos else [])
+                else:
+                    chosen = photos
+                photos_by_firearm[fd["id"]] = chosen
+                files_to_include.extend(p["filename"] for p in chosen)
 
-            attachments = _get_attachments(conn, fd["id"])
-            attachments_by_firearm[fd["id"]] = attachments
-            files_to_include.extend(a["filename"] for a in attachments)
+                attachments = _get_attachments(conn, fd["id"])
+                attachments_by_firearm[fd["id"]] = attachments
+                files_to_include.extend(a["filename"] for a in attachments)
 
         html = _build_full_report_html(firearms, photos_by_firearm, attachments_by_firearm)
         csv_text = _build_csv_text(firearms)

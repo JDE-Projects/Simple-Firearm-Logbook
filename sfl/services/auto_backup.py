@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 
 from sfl import config, paths, prefs, storage
+from sfl.db import connection_lock
 from sfl.debug_log import describe_error
 from sfl.services import launch_backup, zip_restore_recovery
 
@@ -295,8 +296,10 @@ def has_changes(conn, data_folder, log):
         latest = _latest_list(_folder(data_folder), log)
         if latest is None:
             return False
-        references = _referenced_files(conn, data_folder, log)
-        return (latest[1].get("records", {}).get("snapshot_sha256") != _snapshot_hash(conn)
+        with connection_lock():
+            references = _referenced_files(conn, data_folder, log)
+            records_hash = _snapshot_hash(conn)
+        return (latest[1].get("records", {}).get("snapshot_sha256") != records_hash
                 or not _same_files(references, latest[1]))
 
 
@@ -374,8 +377,9 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 raise ValueError("invalid backup kind")
             os.makedirs(folder, exist_ok=True)
             warnings.extend(_clear_leftovers(folder, log))
-            references = _referenced_files(conn, data_folder, log)
-            records_hash = _snapshot_hash(conn)
+            with connection_lock():
+                references = _referenced_files(conn, data_folder, log)
+                records_hash = _snapshot_hash(conn)
             latest = _latest_list(folder, log)
             if not force and latest and not has_changes(conn, data_folder, log):
                 result = BackupResult(True, "skipped_unchanged", "backup unchanged", tuple(warnings))
@@ -429,7 +433,11 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             target = os.path.join(folder, name)
             temporary = target + ".tmp"
             started = time.monotonic()
-            storage.current().write_records_backup(conn, temporary)
+            with connection_lock():
+                storage.current().write_records_backup(conn, temporary)
+                counts = {"firearms": conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0],
+                          "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
+                          "attachments": conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]}
             if time.monotonic() - started > launch_backup.BACKUP_TIME_LIMIT_S:
                 raise TimeoutError("backup time limit exceeded")
             key_marker = storage.current().backup_key_marker()
@@ -439,9 +447,7 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 raise ValueError(checked.detail)
             os.replace(temporary, target)
             details = {
-                "counts": {"firearms": conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0],
-                           "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
-                           "attachments": conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]},
+                "counts": counts,
                 "missing": missing, "extension_data": extension_data,
             }
             details_name = _details_name(name)

@@ -13,6 +13,7 @@ import webview
 
 from sfl import config, paths, platform_win, prefs, storage
 from sfl.debug_log import describe_error
+from sfl.db import connection_lock, resolve_connection
 from sfl.services import auto_backup
 from sfl.utils import copy_stream
 
@@ -62,9 +63,12 @@ def _write_backup_zip(conn, dest_path, log):
     call directly. Missing referenced files are recorded and logged, never
     silently dropped."""
     try:
-        firearm_count = conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0]
-        photo_rows = conn.execute("SELECT filename FROM photos").fetchall()
-        attachment_rows = conn.execute("SELECT filename FROM attachments").fetchall()
+        with connection_lock():
+            conn = resolve_connection(conn)
+            firearm_count = conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0]
+            photo_rows = conn.execute("SELECT filename FROM photos").fetchall()
+            attachment_rows = conn.execute("SELECT filename FROM attachments").fetchall()
+            schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
 
         inventory = []
         missing = []
@@ -78,9 +82,10 @@ def _write_backup_zip(conn, dest_path, log):
 
         with storage.current().open_backup_writer(dest_path) as writer, \
                 zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED) as zf:
-            with storage.current().db_snapshot_reader(conn) as source, \
-                    zf.open(db_arcname, "w", force_zip64=True) as destination:
-                size, digest = copy_stream(source, destination)
+            with connection_lock():
+                with storage.current().db_snapshot_reader(conn) as source, \
+                        zf.open(db_arcname, "w", force_zip64=True) as destination:
+                    size, digest = copy_stream(source, destination)
             inventory.append({"path": db_arcname, "size": size, "sha256": digest})
             for stored_filename, full in files_to_include:
                 if not full or not os.path.isfile(full):
@@ -105,7 +110,7 @@ def _write_backup_zip(conn, dest_path, log):
             manifest = {
                 "format_version": 1,
                 "app_version": config.APP_VERSION,
-                "schema_version": conn.execute("PRAGMA user_version").fetchone()[0],
+                "schema_version": schema_version,
                 "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
                 "counts": counts,
                 "inventory": inventory,

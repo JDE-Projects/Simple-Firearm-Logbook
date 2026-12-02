@@ -112,10 +112,11 @@ def _run_first_backup(win, api, folder, description, state):
     notice = None
     try:
         existing_names = {item["name"] for item in auto_backup.list_backups(folder)}
-        result = auto_backup.create_backup(
-            api._conn, folder, description.schema_version, api._log, kind="automatic",
-            progress=_backup_progress(win, state, True),
-        )
+        with auto_backup.BACKUP_LOCK:
+            result = auto_backup.create_backup(
+                api._conn, folder, description.schema_version, api._log, kind="automatic",
+                progress=_backup_progress(win, state, True),
+            )
         if result.ok:
             notices = startup._finish_launch_backup(
                 api, folder, description.schema_version, existing_names, result
@@ -174,8 +175,9 @@ def _make_close_handler(win, api, folder, description, first_backup_state=None):
         try:
             # With no committed backup there is nothing to compare against,
             # so close always takes one.
-            if auto_backup.has_backup(folder, api._log) and not auto_backup.has_changes(api._conn, folder, api._log):
-                return True
+            with auto_backup.BACKUP_LOCK:
+                if auto_backup.has_backup(folder, api._log) and not auto_backup.has_changes(api._conn, folder, api._log):
+                    return True
         except Exception as error:  # noqa: BLE001 - the worker records a normal backup failure.
             api._log(f"Close backup change check failed ({describe_error(error)})")
         close_state["running"] = True
@@ -188,10 +190,11 @@ def _make_close_handler(win, api, folder, description, first_backup_state=None):
             except Exception:  # noqa: BLE001, S110 - the backup still protects the logbook.
                 pass
             try:
-                result = auto_backup.create_backup(
-                    api._conn, folder, description.schema_version, api._log, kind="automatic",
-                    progress=_backup_progress(win, {}, False),
-                )
+                with auto_backup.BACKUP_LOCK:
+                    result = auto_backup.create_backup(
+                        api._conn, folder, description.schema_version, api._log, kind="automatic",
+                        progress=_backup_progress(win, {}, False),
+                    )
                 if not result.ok:
                     api._log(f"Close backup failed: {result.detail}")
             except Exception as error:  # noqa: BLE001 - a close must never be trapped by backup trouble.
