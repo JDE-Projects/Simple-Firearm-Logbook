@@ -6,6 +6,11 @@
 //
 // Does not cover: a failed restore.
 
+// The fixture's logbook has no automatic backup yet, so the first full backup
+// starts just after launch and its cover sits over the window, taking clicks.
+// Wait until that backup is saved and the cover is down before touching the page.
+const firstBackupDone = "(window.__firstBackupAsked = window.__firstBackupAsked || (api().get_backups_summary().then(r => { window.__firstBackupSaved = !!(r && r.automatic && r.automatic.count); window.__firstBackupAsked = null; }), true)) && window.__firstBackupSaved === true && !document.getElementById('backupCloseOverlay').classList.contains('open')";
+
 export default async function restore(helpers) {
   const { click, evaluate, waitFor, check, screenshot, fixture } = helpers;
   const makes = async () => {
@@ -15,6 +20,7 @@ export default async function restore(helpers) {
 
   await waitFor("typeof api === 'function' && api() && typeof api().list_firearms === 'function'", 10000);
   check("the fixture wrote the backup", fixture.backup_ok === true, JSON.stringify(fixture));
+  await waitFor(firstBackupDone, 60000);
   const before = await makes();
   check("the live logbook starts with both firearms",
     before.length === 2 && before.includes("Glock 19"), JSON.stringify(before));
