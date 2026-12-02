@@ -21,7 +21,7 @@ If you enjoyed this project and would like to buy me a coffee, check out my [Ko-
 - Search the list by make, model, type, status, and more, and filter it by group (General, NFA, Trust; tick several to see any of them) or show disposed firearms.
 - Disposition tracking (sold, traded, lost, stolen) that keeps the record instead of deleting it.
 - CSV import to bring in an existing collection, with a preview and per-row checks before anything is saved.
-- Single-firearm HTML export with embedded photos, ready to share or archive standalone.
+- Single-firearm export: an HTML page with embedded photos, ready to share or archive standalone, or a zip that adds the original photos and documents.
 - Full-collection zip export: an HTML report, a CSV of every field, and the original photos.
 - Backup and restore: automatic copies at launch and close, plus a saved zip you can keep elsewhere and restore later.
 - Print-friendly export layout, independent of the app's own theme.
@@ -83,7 +83,7 @@ pipeline from this repo. You can also check the file against the published
 3. Already have a collection in a spreadsheet? Import it from a CSV, review the preview, then save.
 4. Search or filter the list to find a firearm fast.
 5. When a firearm leaves your collection, record a disposition (sold, traded, lost, or stolen) instead of deleting it.
-6. Export a single firearm to HTML, or export the full collection to a zip with a report, CSV, and photos, for your own records.
+6. Export a single firearm to HTML or a zip, or export the full collection to a zip with a report, CSV, and photos, for your own records.
 
 ## Backup and restore
 The File menu has **Backups** and **Restore a backup…** for keeping and recovering a complete copy of your logbook.

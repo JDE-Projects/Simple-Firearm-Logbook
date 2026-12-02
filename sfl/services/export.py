@@ -1,5 +1,5 @@
 """Exports: a self-contained single-firearm HTML file, a single-firearm
-backup zip (HTML plus original photos and documents), and the full
+export zip (HTML plus original photos and documents), and the full
 collection export (report.html + data.csv + photos\\ + attachments\\)."""
 import datetime
 import io
@@ -57,7 +57,7 @@ def export_single_backup_zip(conn, window, log, firearm_id):
 def _export_single_backup_zip_internal(conn, window, log, firearm_id):
     """Zip containing the self-contained HTML plus the original photo
     files. Shared by the standalone export action and the delete flow's
-    'export backup first' option."""
+    'Export a zip first' option."""
     try:
         row = _get_firearm_row(conn, firearm_id)
         if row is None:
@@ -65,7 +65,7 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
         f = _firearm_row_to_dict(row)
         photos = _get_photos(conn, firearm_id)
         attachments = _get_attachments(conn, firearm_id)
-        default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']} backup.zip")
+        default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']} export.zip")
         result = window.create_file_dialog(
             webview.FileDialog.SAVE, save_filename=default_name, file_types=("ZIP Files (*.zip)",)
         )
@@ -88,7 +88,7 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
                             zf.open(os.path.basename(p["filename"]), "w", force_zip64=True) as destination:
                         copy_stream(source, destination)
             # Attachments are always fully included, unlike photos: they're
-            # the point of a backup. Kept in their own folder in the zip
+            # the point of this export. Kept in their own folder in the zip
             # rather than flattened, since two files can share a basename.
             for a in attachments:
                 full = paths._safe_attachment_path(a["filename"])
@@ -98,11 +98,11 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
                                 f"attachments/{os.path.basename(a['filename'])}", "w", force_zip64=True
                             ) as destination:
                         copy_stream(source, destination)
-        log(f"Exported backup zip for firearm {f['log_number']}")
+        log(f"Exported zip for firearm {f['log_number']}")
         return {"ok": True, "path": path}
     except Exception as e:
         log(f"export_single_backup_zip failed ({describe_error(e)})")
-        return {"ok": False, "error": "Couldn't create the backup zip."}
+        return {"ok": False, "error": "Couldn't create the export zip."}
 
 
 def export_full(conn, window, log, photo_depth="primary"):

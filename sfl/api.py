@@ -234,7 +234,7 @@ class Api:
 
     def delete_firearm(self, firearm_id, export_backup_first=False, extension_data=None):
         """Delete a firearm and its photo and document files. The log number
-        is never reissued. If export_backup_first is set, a backup zip is
+        is never reissued. If export_backup_first is set, an export zip is
         produced (with its own save dialog) before anything is deleted;
         cancelling that save dialog cancels the whole delete."""
         if export_backup_first:
@@ -346,7 +346,7 @@ class Api:
     def _export_single_backup_zip_internal(self, firearm_id):
         """Zip containing the self-contained HTML plus the original photo
         files. Shared by the standalone export action and the delete flow's
-        'export backup first' option."""
+        'Export a zip first' option."""
         return export_service._export_single_backup_zip_internal(self._conn, self._window, self._log, firearm_id)
 
     def export_full(self, photo_depth="primary"):
