@@ -1,4 +1,4 @@
-"""Crash-safe automatic full-backup storage.  Nothing starts it yet."""
+"""Crash-safe automatic full-backup storage."""
 import base64
 import datetime
 import hashlib
@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import stat as stat_module
 import threading
 import time
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ REQUIRED_LIST_KEYS = {
 }
 BACKUP_KINDS = {"automatic", "before_restore", "before_upgrade", "requested"}
 LIST_TEMP_DIRNAME = ".list-tmp"
+_PLAIN_NAME_RE = re.compile(r"^[^\\/:]+\Z")
+_REPARSE_POINT = getattr(stat_module, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 FAILED_BACKUP_MESSAGE = "The last automatic backup couldn't be saved. The app will try again the next time it opens or closes."
 CLEANUP_PROBLEM_MESSAGE = "Old automatic backups couldn't be cleaned up, so they may be using extra space."
 DELETE_PROBLEM_MESSAGE = "Some automatic backups couldn't be deleted."
@@ -160,21 +163,55 @@ def _snapshot_hash(conn):
     return digest.hexdigest()
 
 
+def _plain_file(real_base, relative):
+    """The path and details of a plain file sitting directly in real_base, or
+    None when the name or the file needs the full folder-escape check.
+
+    One lookup per file instead of the full check's four, which dominated
+    every launch and close on large logbooks. Only a simple name (no folder
+    separators, colon, or leading or trailing dots or spaces) whose own
+    details show an ordinary file that is not a link or other reparse point
+    qualifies; such a file cannot resolve outside real_base. Everything
+    else, including OneDrive online-only files, takes the full check."""
+    if (real_base is None or not _PLAIN_NAME_RE.fullmatch(relative)
+            or relative != relative.strip(" .")):
+        return None
+    full_path = os.path.join(real_base, relative)
+    try:
+        details = os.lstat(full_path)
+    except OSError:
+        return None
+    if not stat_module.S_ISREG(details.st_mode):
+        return None
+    if getattr(details, "st_file_attributes", 0) & _REPARSE_POINT:
+        return None
+    return full_path, details
+
+
 def _referenced_files(conn, data_folder, log):
     references = []
     for table, dirname in (("photos", config.PHOTOS_DIRNAME), ("attachments", config.ATTACHMENTS_DIRNAME)):
         base = os.path.join(str(data_folder), dirname)
+        try:
+            real_base = os.path.realpath(base)
+        except (OSError, ValueError):
+            real_base = None
         for row in conn.execute(f"SELECT filename FROM {table}").fetchall():
             stored_filename = row[0]
             relative = stored_filename.replace("\\", "/")
             relative = relative.removeprefix(dirname + "/")
+            plain = _plain_file(real_base, relative)
+            if plain is not None:
+                full_path, details = plain
+                references.append((table, stored_filename, full_path, details.st_size, details.st_mtime_ns))
+                continue
             full_path = paths._safe_resolve_path(base, relative)
             if not full_path or not os.path.isfile(full_path):
                 log("Automatic backup: referenced file missing on disk")
                 references.append((table, stored_filename, None, None, None))
                 continue
-            stat = os.stat(full_path)
-            references.append((table, stored_filename, full_path, stat.st_size, stat.st_mtime_ns))
+            details = os.stat(full_path)
+            references.append((table, stored_filename, full_path, details.st_size, details.st_mtime_ns))
     return references
 
 

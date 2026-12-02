@@ -467,3 +467,103 @@ def test_1c_5_backup_result_reports_created_name(tmp_path):
         assert saved.name and (tmp_path / "backups" / saved.name).is_file()
     finally:
         conn.close()
+
+
+# The fast per-file check in _referenced_files: a plain file is accepted with
+# one lookup; anything else takes the full folder-escape check.
+
+def _references(conn, tmp_path):
+    return auto_backup._referenced_files(conn, str(tmp_path), lambda _: None)
+
+
+def _count_full_checks(monkeypatch):
+    calls = []
+    real = auto_backup.paths._safe_resolve_path
+
+    def counting(base, relative):
+        calls.append(relative)
+        return real(base, relative)
+
+    monkeypatch.setattr(auto_backup.paths, "_safe_resolve_path", counting)
+    return calls
+
+
+def test_fast_check_accepts_plain_files_with_the_same_details(tmp_path, monkeypatch):
+    import os
+
+    conn, photo, attachment = _setup(tmp_path)
+    calls = _count_full_checks(monkeypatch)
+
+    refs = _references(conn, tmp_path)
+
+    assert calls == []
+    by_name = {stored: (full, size, mtime) for _table, stored, full, size, mtime in refs}
+    for stored in (photo, attachment):
+        full, size, mtime = by_name[stored]
+        real = os.stat(tmp_path / stored)
+        assert os.path.samefile(full, tmp_path / stored)
+        assert (size, mtime) == (real.st_size, real.st_mtime_ns)
+
+
+def test_fast_check_sends_a_reparse_point_to_the_full_check(tmp_path, monkeypatch):
+    import os
+
+    conn, _photo, _attachment = _setup(tmp_path)
+    calls = _count_full_checks(monkeypatch)
+    real_lstat = os.lstat
+
+    class _Linked:
+        def __init__(self, details):
+            self.st_mode, self.st_size, self.st_mtime_ns = details.st_mode, details.st_size, details.st_mtime_ns
+            self.st_file_attributes = auto_backup._REPARSE_POINT
+
+    monkeypatch.setattr(auto_backup.os, "lstat", lambda path: _Linked(real_lstat(path)))
+
+    _references(conn, tmp_path)
+
+    assert sorted(calls) == ["one.jpg", "one.pdf"]
+
+
+def test_fast_check_link_pointing_outside_is_missing(tmp_path):
+    import os
+
+    conn, photo, _attachment = _setup(tmp_path)
+    outside = tmp_path / "outside.jpg"
+    outside.write_bytes(b"secret")
+    (tmp_path / photo).unlink()
+    try:
+        os.symlink(outside, tmp_path / photo)
+    except OSError:
+        pytest.skip("creating file links needs Windows developer mode")
+
+    refs = {stored: full for _table, stored, full, _size, _mtime in _references(conn, tmp_path)}
+
+    assert refs[photo] is None
+
+
+@pytest.mark.parametrize("stored", [
+    "photos/../outside.jpg", "photos/sub/one.jpg", "photos/one.jpg.", "photos/ one.jpg", "photos/one.jpg:extra", "photos/..",
+])
+def test_fast_check_sends_unusual_names_to_the_full_check(tmp_path, monkeypatch, stored):
+    conn, _photo, _attachment = _setup(tmp_path)
+    (tmp_path / "outside.jpg").write_bytes(b"secret")
+    (tmp_path / "photos" / "sub").mkdir()
+    (tmp_path / "photos" / "sub" / "one.jpg").write_bytes(b"nested")
+    conn.execute("UPDATE photos SET filename = ?", (stored,))
+    conn.commit()
+    calls = _count_full_checks(monkeypatch)
+
+    refs = {s: full for _table, s, full, _size, _mtime in _references(conn, tmp_path)}
+
+    assert stored.removeprefix("photos/") in calls
+    if stored == "photos/../outside.jpg":
+        assert refs[stored] is None
+
+
+def test_fast_check_missing_plain_file_is_missing(tmp_path):
+    conn, photo, _attachment = _setup(tmp_path)
+    (tmp_path / photo).unlink()
+
+    refs = {stored: full for _table, stored, full, _size, _mtime in _references(conn, tmp_path)}
+
+    assert refs[photo] is None
