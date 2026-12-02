@@ -103,6 +103,16 @@
       "fixture": "tools/ui_check/fixture_first_backup.py",
       "timeout_s": 120
     },
+    "first-backup-close": {
+      "script": "tools/ui_check/first_backup_close.js",
+      "fixture": "tools/ui_check/fixture_first_backup_close.py",
+      "timeout_s": 120
+    },
+    "reopen-close-count": {
+      "script": "tools/ui_check/reopen_close_count.js",
+      "fixture": "tools/ui_check/fixture_reopen_close_count.py",
+      "timeout_s": 120
+    },
     "launch-restore": {
       "script": "tools/ui_check/launch_restore.js",
       "fixture": "tools/ui_check/fixture_launch_restore.py",

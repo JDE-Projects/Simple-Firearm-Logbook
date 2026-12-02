@@ -422,6 +422,28 @@ def test_1d_28_deferred_backup_exception_is_contained(setup, tmp_path, monkeypat
     assert len(api.notices) == 1
 
 
+def test_1d_35_close_cover_counts_only_the_photo_added_since_the_last_backup(setup, tmp_path, monkeypatch):
+    photos = tmp_path / config.PHOTOS_DIRNAME
+    photos.mkdir()
+    for number in (1, 2, 3):
+        (photos / f"1_{number}.jpg").write_bytes(b"\xff\xd8" + bytes([number]) * 100 + b"\xff\xd9")
+        setup.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (1, ?, ?, ?)",
+                      (f"photos/1_{number}.jpg", number, number == 1))
+    setup.commit()
+    assert auto_backup.create_backup(setup, str(tmp_path), config.SCHEMA_VERSION, QUIET).ok
+    (photos / "1_4.jpg").write_bytes(b"\xff\xd8 added since the last backup \xff\xd9")
+    setup.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (1, 'photos/1_4.jpg', 4, 0)")
+    setup.commit()
+    window, api = _CloseWindow(), _DeferredApi(setup)
+
+    assert _close_handler(monkeypatch, tmp_path, window, api)() is False
+
+    assert window.scripts == ['setBackingUpOverlay(true, "Backing up...");',
+                              'setBackingUpOverlay(true, "Backing up... 1 of 1");']
+    assert window.destroyed == 1
+    assert len(auto_backup.list_backups(str(tmp_path))) == 2
+
+
 def test_1d_29_close_waits_for_first_backup_then_closes_without_another(setup, tmp_path, monkeypatch):
     window, api = _CloseWindow(), _CloseApi()
     state = {"running": True, "total": 4, "copied": 2}
