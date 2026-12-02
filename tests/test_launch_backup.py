@@ -216,6 +216,36 @@ def test_failed_backup_before_upgrade_blocks_without_changing_database(tmp_path,
     assert path.read_bytes() == before
 
 
+def test_unrepairable_copy_blocks_upgrade(tmp_path, monkeypatch):
+    path = tmp_path / config.DB_FILENAME
+    _prepared(path)
+    photo = tmp_path / "photos" / "one.jpg"
+    photo.parent.mkdir()
+    photo.write_bytes(b"photo-one")
+    conn = sqlite3.connect(path)
+    firearm_id = conn.execute("SELECT id FROM firearms").fetchone()[0]
+    conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/one.jpg', 1, 1)", (firearm_id,))
+    conn.commit()
+    conn.close()
+    _commit_first_backup(path)
+    folder = tmp_path / config.BACKUPS_DIRNAME
+    payload = auto_backup._read_list(str(next(folder.glob("SFL_Auto_*.json"))))
+    object_path = folder / payload["files"][0]["object"]
+    object_path.write_bytes(b"wrong-one")
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE firearms DROP COLUMN nfa_stamp_date")
+    conn.commit()
+    conn.close()
+    before = path.read_bytes()
+    monkeypatch.setattr(auto_backup, "_copy_object", lambda *_: (_ for _ in ()).throw(OSError("blocked")))
+
+    result = startup.prepare_database(FakeApi(), str(path), config.SCHEMA_VERSION)
+
+    assert result.outcome == "upgrade_blocked"
+    assert result.conn is None
+    assert path.read_bytes() == before
+
+
 def test_failed_ordinary_backup_warns_but_opens(tmp_path, monkeypatch):
     path = tmp_path / config.DB_FILENAME
     _prepared(path)

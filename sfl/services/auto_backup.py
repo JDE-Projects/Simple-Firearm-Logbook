@@ -323,7 +323,31 @@ def _copy_object(source, destination, expected_hash):
     os.replace(temporary, destination)
 
 
-def _store_new_object(source, files_folder, extension, expected_size, expected_mtime_ns):
+def _verify_or_repair_object(destination, expected_hash, source, checked_objects, log):
+    """Verify a stored object once, repairing it only from matching source bytes.
+
+    False means the damaged object must be left intact because source no longer
+    has the bytes named by it. Other repair failures are logged and raised.
+    """
+    object_name = os.path.basename(destination)
+    if checked_objects.get(object_name):
+        return True
+    if _hash_path(destination) == expected_hash:
+        checked_objects[object_name] = True
+        return True
+    try:
+        if _hash_path(source) != expected_hash:
+            return False
+        _copy_object(source, destination, expected_hash)
+    except Exception:
+        log(f"Automatic backup found a damaged stored copy it could not repair ({object_name})")
+        raise
+    checked_objects[object_name] = True
+    log(f"Automatic backup repaired a damaged stored copy ({object_name})")
+    return True
+
+
+def _store_new_object(source, files_folder, extension, expected_size, expected_mtime_ns, checked_objects=None, log=None):
     """Store a file no earlier backup listed, reading the source only once.
 
     The fingerprint is worked out while copying to a random temporary name,
@@ -354,7 +378,16 @@ def _store_new_object(source, files_folder, extension, expected_size, expected_m
         object_name = expected_hash + extension
         destination = os.path.join(files_folder, object_name)
         if os.path.exists(destination):
-            os.remove(temporary)
+            if _hash_path(destination) != expected_hash:
+                os.replace(temporary, destination)
+                if checked_objects is not None:
+                    checked_objects[object_name] = True
+                if log is not None:
+                    log(f"Automatic backup repaired a damaged stored copy ({object_name})")
+            else:
+                if checked_objects is not None:
+                    checked_objects[object_name] = True
+                os.remove(temporary)
         else:
             os.replace(temporary, destination)
         return object_name
@@ -395,6 +428,7 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                     extension_data = base64.b64encode(supplied).decode("ascii")
             old_files = {} if not latest else {item.get("stored_filename"): item for item in latest[1].get("files", [])}
             entries, missing = [], []
+            checked_objects = {}
             copy_total = sum(1 for _table, stored, full, size, mtime in references if full and (
                 not old_files.get(stored) or old_files[stored].get("size") != size
                 or old_files[stored].get("mtime_ns") != mtime
@@ -416,16 +450,26 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                         digest = _hash_path(full_path)
                         object_name = digest + extension
                         destination = os.path.join(_files_folder(folder), object_name)
-                        if not os.path.exists(destination):
+                        if os.path.exists(destination):
+                            if not _verify_or_repair_object(destination, digest, full_path, checked_objects, log):
+                                log(f"Automatic backup found a damaged stored copy it could not repair ({object_name})")
+                                raise ValueError("stored-file source no longer matches its object name")
+                        else:
                             _copy_object(full_path, destination, digest)
                     else:
                         object_name = _store_new_object(full_path, _files_folder(folder), extension,
-                                                        size, mtime_ns)
+                                                        size, mtime_ns, checked_objects, log)
                     copied += 1
                     if progress:
                         progress(copied, copy_total)
                 else:
                     object_name = prior["object"].split("/", 1)[1]
+                    expected_hash = object_name.split(".", 1)[0]
+                    destination = os.path.join(_files_folder(folder), object_name)
+                    if not _verify_or_repair_object(destination, expected_hash, full_path, checked_objects, log):
+                        extension = os.path.splitext(stored_filename)[1].lower()
+                        object_name = _store_new_object(full_path, _files_folder(folder), extension,
+                                                        size, mtime_ns, checked_objects, log)
                 entries.append({"table": table, "stored_filename": stored_filename,
                                 "object": f"files/{object_name}", "size": size,
                                 "mtime_ns": mtime_ns})
@@ -509,26 +553,30 @@ def _validate_list_payload(name, payload):
 
 
 def check_backup_set(data_folder, name, schema_version):
-    """Verify a committed list, its named objects, and its records copy."""
-    try:
-        if not BACKUP_FILENAME_RE.fullmatch(name):
-            raise ValueError("invalid backup name")
-        folder = _folder(data_folder)
-        payload = _read_list(os.path.join(folder, _list_name(name)))
-        _validate_list_payload(name, payload)
-        details = payload["details"]
-        details_path = os.path.join(folder, details["name"])
-        if not os.path.isfile(details_path) or os.path.getsize(details_path) != details.get("size"):
-            raise ValueError("backup details are missing or have the wrong size")
-        if _hash_path(os.path.join(folder, name)) != payload["records"]["file_sha256"]:
-            raise ValueError("backup records file has changed")
-        with _open_records_backup(os.path.join(folder, name), payload["key_marker"]) as conn:
-            checked = launch_backup.check_backup_connection(conn, schema_version)
-        if not checked.ok:
-            return BackupResult(False, "failed", checked.detail)
-        return BackupResult(True, "checked", checked.detail)
-    except Exception as error:  # noqa: BLE001 - a backup failure must not escape
-        return BackupResult(False, "failed", f"backup could not be checked ({describe_error(error)})")
+    """Check a list, details size, records hash, and records database.
+
+    Stored copies are verified when a backup is made and per file at restore.
+    """
+    with BACKUP_LOCK:
+        try:
+            if not BACKUP_FILENAME_RE.fullmatch(name):
+                raise ValueError("invalid backup name")
+            folder = _folder(data_folder)
+            payload = _read_list(os.path.join(folder, _list_name(name)))
+            _validate_list_payload(name, payload)
+            details = payload["details"]
+            details_path = os.path.join(folder, details["name"])
+            if not os.path.isfile(details_path) or os.path.getsize(details_path) != details.get("size"):
+                raise ValueError("backup details are missing or have the wrong size")
+            if _hash_path(os.path.join(folder, name)) != payload["records"]["file_sha256"]:
+                raise ValueError("backup records file has changed")
+            with _open_records_backup(os.path.join(folder, name), payload["key_marker"]) as conn:
+                checked = launch_backup.check_backup_connection(conn, schema_version)
+            if not checked.ok:
+                return BackupResult(False, "failed", checked.detail)
+            return BackupResult(True, "checked", checked.detail)
+        except Exception as error:  # noqa: BLE001 - a backup failure must not escape
+            return BackupResult(False, "failed", f"backup could not be checked ({describe_error(error)})")
 
 
 def select_kept(backups, now, protected=()):

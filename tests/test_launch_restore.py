@@ -65,6 +65,29 @@ def test_damaged_database_restores_newest_and_keeps_original(tmp_path):
     result.conn.close()
 
 
+def test_recovery_selects_backup_with_damaged_photo(tmp_path):
+    live = tmp_path / config.DB_FILENAME
+    _good(live, "old")
+    photo = tmp_path / "photos" / "one.jpg"
+    photo.parent.mkdir()
+    photo.write_bytes(b"photo")
+    conn = sqlite3.connect(live)
+    firearm_id = conn.execute("SELECT id FROM firearms").fetchone()[0]
+    conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/one.jpg', 1, 1)", (firearm_id,))
+    conn.commit()
+    saved = auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, lambda _: None)
+    conn.close()
+    payload = auto_backup._read_list(str(tmp_path / config.BACKUPS_DIRNAME / auto_backup._list_name(saved.name)))
+    (tmp_path / config.BACKUPS_DIRNAME / payload["files"][0]["object"]).write_bytes(b"wrong")
+    live.write_bytes(b"not SQLite")
+
+    result = startup.prepare_database(FakeApi(), str(live), config.SCHEMA_VERSION)
+
+    assert result.outcome == "ready"
+    assert result.conn.execute("SELECT log_number FROM firearms").fetchone()[0] == "old"
+    result.conn.close()
+
+
 def test_restored_connection_is_usable_from_another_thread(tmp_path):
     live, _ = _damaged_with_backup(tmp_path)
     result = startup.prepare_database(FakeApi(), str(live), config.SCHEMA_VERSION)

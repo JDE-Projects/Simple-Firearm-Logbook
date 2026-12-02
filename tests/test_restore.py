@@ -1320,6 +1320,26 @@ def test_1c_automatic_stage_restores_records_and_both_file_types(tmp_path):
     assert (staging / "attachments" / "one.pdf").read_bytes() == b"document"
 
 
+def test_stage_automatic_backup_holds_backup_lock(tmp_path, monkeypatch):
+    source, conn, saved = _automatic_backup(tmp_path)
+    try:
+        seen = []
+        current = storage.current()
+        original = current.restore_stored_file
+
+        def restore_stored_file(*args):
+            seen.append(auto_backup.BACKUP_LOCK._is_owned())
+            return original(*args)
+
+        monkeypatch.setattr(current, "restore_stored_file", restore_stored_file)
+        preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(source / "stage"), lambda _: None, config.SCHEMA_VERSION)
+
+        assert preview["ok"]
+        assert seen == [True]
+    finally:
+        conn.close()
+
+
 def test_1c_automatic_stage_skips_a_missing_object_with_warning(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
