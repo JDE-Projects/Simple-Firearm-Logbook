@@ -33,17 +33,21 @@ def _get_photos(conn, firearm_id) -> list:
     ]
 
 
-def _photo_with_data(p: dict) -> dict:
+def _photo_data_uri(p: dict) -> str | None:
     full = paths._safe_photo_path(p["filename"])
     if not full or not os.path.isfile(full):
-        return {**p, "data_uri": None}
+        return None
     try:
         data = storage.current().read_bytes(full)
         mime = _sniff_image_mime(data)
         b64 = base64.b64encode(data).decode("ascii")
-        return {**p, "data_uri": f"data:{mime};base64,{b64}"}
+        return f"data:{mime};base64,{b64}"
     except Exception:
-        return {**p, "data_uri": None}
+        return None
+
+
+def _photo_with_data(p: dict) -> dict:
+    return {**p, "data_uri": _photo_data_uri(p)}
 
 
 def _import_photo_sources(firearm_id, row, cur, seq, has_primary, sources, written_paths, log):
