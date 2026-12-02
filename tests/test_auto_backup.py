@@ -1,6 +1,7 @@
 """Tests for the standalone automatic full-backup engine."""
 import datetime
 import json
+import os
 
 import pytest
 
@@ -43,6 +44,10 @@ def _payload(path):
 
 def _save(conn, tmp_path, **kwargs):
     return auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, lambda _: None, **kwargs)
+
+
+def _photo_object(folder):
+    return _payload(_lists(folder)[-1])["files"][0]["object"]
 
 
 def _name(number):
@@ -137,6 +142,114 @@ def test_7_orphan_records_copy_is_cleared_on_next_run(tmp_path, monkeypatch):
         monkeypatch.undo()
         assert _save(conn, tmp_path).ok
         assert len(list((tmp_path / "backups").glob("SFL_Auto_*.db"))) == 1
+    finally:
+        conn.close()
+
+
+def test_reused_copy_same_size_damage_is_repaired(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        first_object = _photo_object(folder)
+        object_path = folder / first_object
+        object_path.write_bytes(b"wrong-one")
+
+        assert _save(conn, tmp_path, force=True).ok
+
+        assert auto_backup._hash_path(object_path) == object_path.name.split(".", 1)[0]
+        assert _payload(_lists(folder)[0])["files"][0]["object"] == first_object
+    finally:
+        conn.close()
+
+
+def test_changed_listed_file_repairs_damaged_existing_copy(tmp_path):
+    conn, photo, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        object_path = folder / _photo_object(folder)
+        object_path.write_bytes(b"wrong-one")
+        stat = (tmp_path / photo).stat()
+        os.utime(tmp_path / photo, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+
+        assert _save(conn, tmp_path).ok
+        assert auto_backup._hash_path(object_path) == object_path.name.split(".", 1)[0]
+    finally:
+        conn.close()
+
+
+def test_new_file_matching_damaged_copy_repairs(tmp_path):
+    files = tmp_path / "backups" / "files"
+    files.mkdir(parents=True)
+    source = tmp_path / "photo.jpg"
+    source.write_bytes(b"good-photo")
+    digest = auto_backup._hash_path(source)
+    object_path = files / f"{digest}.jpg"
+    object_path.write_bytes(b"bad--photo")
+
+    assert auto_backup._store_new_object(str(source), str(files), ".jpg", source.stat().st_size,
+                                         source.stat().st_mtime_ns) == object_path.name
+    assert auto_backup._hash_path(object_path) == digest
+    assert not list(files.glob("*.tmp"))
+
+
+def test_live_change_with_same_size_and_time_keeps_old_copy(tmp_path):
+    conn, photo, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        old_object = _photo_object(folder)
+        old_path = folder / old_object
+        old_path.write_bytes(b"wrong-one")
+        live = tmp_path / photo
+        original = live.stat()
+        live.write_bytes(b"photo-two")
+        os.utime(live, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+        saved = _save(conn, tmp_path, force=True)
+        assert saved.ok
+
+        new_payload = _payload(folder / auto_backup._list_name(saved.name))
+        new_object = next(item["object"] for item in new_payload["files"] if item["table"] == "photos")
+        assert new_object != old_object
+        assert old_path.read_bytes() == b"wrong-one"
+        assert auto_backup._hash_path(folder / new_object) == new_object.split("/", 1)[1].split(".", 1)[0]
+    finally:
+        conn.close()
+
+
+def test_unrepairable_copy_fails_backup_and_skips_pruning(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        object_path = folder / _photo_object(folder)
+        object_path.write_bytes(b"wrong-one")
+        calls, logs = [], []
+        monkeypatch.setattr(auto_backup, "_copy_object", lambda *_: (_ for _ in ()).throw(OSError("blocked")))
+        monkeypatch.setattr(auto_backup, "cleanup", lambda *args: calls.append(args))
+
+        result = auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, logs.append, force=True)
+
+        assert not result.ok
+        assert calls == []
+        assert auto_backup.read_problem(logs.append)["message"] == auto_backup.FAILED_BACKUP_MESSAGE
+        assert any(f"({object_path.name})" in line for line in logs)
+    finally:
+        conn.close()
+
+
+def test_failed_records_check_skips_pruning(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        calls = []
+        monkeypatch.setattr(auto_backup.launch_backup, "check_backup_connection",
+                            lambda *args: auto_backup.BackupResult(False, "failed", "bad records"))
+        monkeypatch.setattr(auto_backup, "cleanup", lambda *args: calls.append(args))
+
+        assert not _save(conn, tmp_path).ok
+        assert calls == []
     finally:
         conn.close()
 
