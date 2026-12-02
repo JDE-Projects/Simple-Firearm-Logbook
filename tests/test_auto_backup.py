@@ -567,3 +567,94 @@ def test_fast_check_missing_plain_file_is_missing(tmp_path):
     refs = {stored: full for _table, stored, full, _size, _mtime in _references(conn, tmp_path)}
 
     assert refs[photo] is None
+
+def _stored_files(tmp_path):
+    return sorted((tmp_path / "backups" / "files").iterdir())
+
+
+def test_new_files_are_read_once_and_stored_by_fingerprint(tmp_path, monkeypatch):
+    import hashlib
+    conn, photo, attachment = _setup(tmp_path)
+    hashed = []
+    original_hash = auto_backup._hash_path
+    monkeypatch.setattr(auto_backup, "_hash_path", lambda path: hashed.append(str(path)) or original_hash(path))
+    try:
+        assert _save(conn, tmp_path).ok
+        names = {item.name: item.read_bytes() for item in _stored_files(tmp_path)}
+        assert names == {hashlib.sha256(b"photo-one").hexdigest() + ".jpg": b"photo-one",
+                         hashlib.sha256(b"attachment-one").hexdigest() + ".pdf": b"attachment-one"}
+        live = {str(tmp_path / photo), str(tmp_path / attachment)}
+        assert not [path for path in hashed if path in live]
+    finally:
+        conn.close()
+
+
+def test_listed_file_with_new_date_is_not_copied_again(tmp_path, monkeypatch):
+    import os
+    conn, photo, _ = _setup(tmp_path)
+    try:
+        _save(conn, tmp_path)
+        before = {item.name: item.stat().st_mtime_ns for item in _stored_files(tmp_path)}
+        os.utime(tmp_path / photo, (1_000_000, 1_000_000))
+        copies = []
+        monkeypatch.setattr(auto_backup, "_copy_object", lambda *a: copies.append(a))
+        monkeypatch.setattr(auto_backup, "_store_new_object", lambda *a: copies.append(a))
+        assert _save(conn, tmp_path).status == "saved"
+        assert copies == []
+        assert {item.name: item.stat().st_mtime_ns for item in _stored_files(tmp_path)} == before
+    finally:
+        conn.close()
+
+
+def test_new_files_with_the_same_contents_share_one_stored_file(tmp_path):
+    conn, photo, _ = _setup(tmp_path)
+    try:
+        (tmp_path / "photos" / "two.jpg").write_bytes(b"photo-one")
+        firearm_id = conn.execute("SELECT id FROM firearms").fetchone()[0]
+        conn.execute("INSERT INTO photos (firearm_id, filename, seq, is_primary) VALUES (?, 'photos/two.jpg', 2, 0)", (firearm_id,))
+        conn.commit()
+        assert _save(conn, tmp_path).ok
+        assert len(_stored_files(tmp_path)) == 2
+        assert not [item for item in _stored_files(tmp_path) if item.name.endswith(".tmp")]
+        newest = _lists(tmp_path / "backups")[-1].with_suffix(".db").name
+        assert auto_backup.check_backup_set(str(tmp_path), newest, config.SCHEMA_VERSION).ok
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("change", ["size", "mtime"])
+def test_store_new_object_rejects_a_source_that_changed(tmp_path, change):
+    source = tmp_path / "one.jpg"
+    source.write_bytes(b"photo-one")
+    details = source.stat()
+    files = tmp_path / "files"
+    files.mkdir()
+    size = details.st_size + (1 if change == "size" else 0)
+    mtime = details.st_mtime_ns + (1 if change == "mtime" else 0)
+    with pytest.raises(ValueError, match="changed"):
+        auto_backup._store_new_object(str(source), str(files), ".jpg", size, mtime)
+    assert list(files.iterdir()) == []
+
+
+def test_file_changed_during_backup_fails_and_leaves_nothing(tmp_path, monkeypatch):
+    conn, photo, _ = _setup(tmp_path)
+    original_references = auto_backup._referenced_files
+
+    def references_then_edit(*args):
+        found = original_references(*args)
+        (tmp_path / photo).write_bytes(b"photo-one-edited-during-backup")
+        return found
+
+    monkeypatch.setattr(auto_backup, "_referenced_files", references_then_edit)
+    try:
+        result = _save(conn, tmp_path)
+        assert not result.ok
+        assert _lists(tmp_path / "backups") == []
+        assert not [item for item in _stored_files(tmp_path) if item.name.endswith(".tmp")]
+    finally:
+        conn.close()
+
+
+def test_store_new_object_temporary_name_is_cleared_as_a_leftover():
+    import secrets
+    assert auto_backup.TMP_FILENAME_RE.fullmatch(secrets.token_hex(32) + ".jpg.tmp")

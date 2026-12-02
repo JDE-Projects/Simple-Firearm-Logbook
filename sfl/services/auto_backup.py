@@ -320,6 +320,50 @@ def _copy_object(source, destination, expected_hash):
     os.replace(temporary, destination)
 
 
+def _store_new_object(source, files_folder, extension, expected_size, expected_mtime_ns):
+    """Store a file no earlier backup listed, reading the source only once.
+
+    The fingerprint is worked out while copying to a random temporary name,
+    so the source is not read a second time just to name it. The copy is
+    still flushed to disk and re-read against that fingerprint. Because the
+    source is read once, a file changed mid-copy is caught instead by the
+    copied byte count and the source's size and modified time, checked
+    against the details recorded before the copy. Returns the stored name.
+    A stored file with the same fingerprint is kept and the copy dropped."""
+    temporary = os.path.join(files_folder, secrets.token_hex(32) + extension + ".tmp")
+    try:
+        digest = hashlib.sha256()
+        copied = 0
+        with open(source, "rb") as reader, open(temporary, "xb") as writer:
+            for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                digest.update(chunk)
+                writer.write(chunk)
+                copied += len(chunk)
+            writer.flush()
+            os.fsync(writer.fileno())
+        details = os.stat(source)
+        if (copied != expected_size or details.st_size != expected_size
+                or details.st_mtime_ns != expected_mtime_ns):
+            raise ValueError("source file changed while it was being backed up")
+        expected_hash = digest.hexdigest()
+        if _hash_path(temporary) != expected_hash:
+            raise ValueError("stored-file hash verification failed")
+        object_name = expected_hash + extension
+        destination = os.path.join(files_folder, object_name)
+        if os.path.exists(destination):
+            os.remove(temporary)
+        else:
+            os.replace(temporary, destination)
+        return object_name
+    except BaseException:
+        # Leftover cleanup removes it on the next run if this delete fails.
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def create_backup(conn, data_folder, schema_version, log, kind="automatic", force=False, progress=None, protected=()):
     """Create one committed automatic full backup, never raising to its caller."""
     with BACKUP_LOCK:
@@ -360,12 +404,19 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 changed = (not prior or prior.get("size") != size or prior.get("mtime_ns") != mtime_ns
                            or not _object_present(folder, prior.get("object", ""), size))
                 if changed:
-                    digest = _hash_path(full_path)
                     extension = os.path.splitext(stored_filename)[1].lower()
-                    object_name = digest + extension
-                    destination = os.path.join(_files_folder(folder), object_name)
-                    if not os.path.exists(destination):
-                        _copy_object(full_path, destination, digest)
+                    if prior:
+                        # Listed before: likely already stored (a restore
+                        # resets modified times), so name it first and copy
+                        # only when that stored file is missing.
+                        digest = _hash_path(full_path)
+                        object_name = digest + extension
+                        destination = os.path.join(_files_folder(folder), object_name)
+                        if not os.path.exists(destination):
+                            _copy_object(full_path, destination, digest)
+                    else:
+                        object_name = _store_new_object(full_path, _files_folder(folder), extension,
+                                                        size, mtime_ns)
                     copied += 1
                     if progress:
                         progress(copied, copy_total)
