@@ -7,6 +7,7 @@ import webview
 
 from sfl import config, paths
 from sfl import storage
+from sfl.db import connection_lock, resolve_connection
 from sfl.debug_log import describe_error
 
 
@@ -167,10 +168,14 @@ def open_attachment(conn, log, attachment_id):
     """Opens a document with the OS default handler. Falls back to
     revealing it in File Explorer if there's no associated program."""
     try:
-        row = conn.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,)).fetchone()
-        if row is None:
-            return {"ok": False, "error": "That document no longer exists."}
-        full = paths._safe_attachment_path(row["filename"])
+        with connection_lock():
+            conn = resolve_connection(conn)
+            row = conn.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,)).fetchone()
+            if row is None:
+                return {"ok": False, "error": "That document no longer exists."}
+            filename = row["filename"]
+            label = row["label"]
+        full = paths._safe_attachment_path(filename)
         if full is None:
             log(f"open_attachment failed: unsafe path for attachment {attachment_id}")
             return {"ok": False, "error": "Couldn't open that document."}
@@ -179,8 +184,8 @@ def open_attachment(conn, log, attachment_id):
             return {
                 "ok": False,
                 "missing": True,
-                "label": row["label"],
-                "error": f'"{row["label"]}" is missing from the app\'s attachments folder.',
+                "label": label,
+                "error": f'"{label}" is missing from the app\'s attachments folder.',
             }
         try:
             storage.current().open_external(full)
@@ -232,21 +237,24 @@ def save_attachment_copy(conn, window, log, attachment_id):
     picks, for use from the delete-document confirmation ('save a copy
     first') so a deletion is never the only chance to keep the file."""
     try:
-        row = conn.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,)).fetchone()
-        if row is None:
-            return {"ok": False, "error": "That document no longer exists."}
-        full = paths._safe_attachment_path(row["filename"])
+        with connection_lock():
+            conn = resolve_connection(conn)
+            row = conn.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,)).fetchone()
+            if row is None:
+                return {"ok": False, "error": "That document no longer exists."}
+            filename, label = row["filename"], row["label"]
+        full = paths._safe_attachment_path(filename)
         if full is None or not os.path.isfile(full):
             return {
                 "ok": False,
                 "missing": True,
-                "error": f'"{row["label"]}" is missing from the app\'s attachments folder.',
+                "error": f'"{label}" is missing from the app\'s attachments folder.',
             }
-        ext = os.path.splitext(row["filename"])[1]
+        ext = os.path.splitext(filename)[1]
         # The label usually already carries the original extension (it's
         # built from the source filename), so only add the extension when
         # it's actually absent, to avoid a doubled "name.md.md".
-        default_name = paths.sanitize_filename(row["label"])
+        default_name = paths.sanitize_filename(label)
         if ext and not default_name.lower().endswith(ext.lower()):
             default_name += ext
         result = window.create_file_dialog(webview.FileDialog.SAVE, save_filename=default_name)

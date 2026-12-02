@@ -132,7 +132,8 @@ class Api:
         self._show_launch_notice(window, message)
 
     def set_conn(self, conn: sqlite3.Connection):
-        self._conn = conn
+        with db.connection_lock():
+            self._conn = conn
 
     def set_app_description(self, description):
         self._app_description = description
@@ -157,37 +158,44 @@ class Api:
         )
 
     def close_conn(self):
-        try:
-            if self._conn is not None:
-                self._conn.close()
-        except Exception:
-            pass
+        with db.connection_lock():
+            try:
+                if self._conn is not None:
+                    self._conn.close()
+            except Exception:
+                pass
 
     # --- config -------------------------------------------------------------
     def get_config(self):
         return firearms_service.get_config(self._log)
 
     def get_autocomplete(self):
-        return firearms_service.get_autocomplete(self._conn, self._log)
+        with db.connection_lock():
+            return firearms_service.get_autocomplete(self._conn, self._log)
 
     # --- firearms -------------------------------------------------------------
     def _get_firearm_row(self, firearm_id):
-        return firearms_service._get_firearm_row(self._conn, firearm_id)
+        with db.connection_lock():
+            return firearms_service._get_firearm_row(self._conn, firearm_id)
 
     def _get_photos(self, firearm_id) -> list:
-        return photos_service._get_photos(self._conn, firearm_id)
+        with db.connection_lock():
+            return photos_service._get_photos(self._conn, firearm_id)
 
     def _attachment_stats(self, firearm_id):
-        return attachments_service._attachment_stats(self._conn, firearm_id)
+        with db.connection_lock():
+            return attachments_service._attachment_stats(self._conn, firearm_id)
 
     def _before_save(self, cur, event):
         """Override point an embedding app can use before a firearm save commits."""
 
     def list_firearms(self):
-        return firearms_service.list_firearms(self._conn, self._log)
+        with db.connection_lock():
+            return firearms_service.list_firearms(self._conn, self._log)
 
     def get_firearm(self, firearm_id):
-        return firearms_service.get_firearm(self._conn, firearm_id, self._log)
+        with db.connection_lock():
+            return firearms_service.get_firearm(self._conn, firearm_id, self._log)
 
     def create_firearm(self, make, model, serial_number="", firearm_type="", caliber="",
                         acquisition_date="", acquired_from="", purchase_price="",
@@ -195,14 +203,15 @@ class Api:
                         sub_type="", held_in_trust=0, trust_name="", is_nfa=0,
                         nfa_form_type="", nfa_stamp_date="", extension_data=None):
         with auto_backup.BACKUP_LOCK:
-            return firearms_service.create_firearm(
-                self._conn, self._log, make, model, serial_number, firearm_type, caliber,
-                acquisition_date, acquired_from, purchase_price,
-                estimated_value, insured_value, storage_location, notes,
-                sub_type, held_in_trust, trust_name, is_nfa,
-                nfa_form_type, nfa_stamp_date,
-                extension_data=extension_data, before_save=self._before_save,
-            )
+            with db.connection_lock():
+                return firearms_service.create_firearm(
+                    self._conn, self._log, make, model, serial_number, firearm_type, caliber,
+                    acquisition_date, acquired_from, purchase_price,
+                    estimated_value, insured_value, storage_location, notes,
+                    sub_type, held_in_trust, trust_name, is_nfa,
+                    nfa_form_type, nfa_stamp_date,
+                    extension_data=extension_data, before_save=self._before_save,
+                )
 
     def update_firearm(self, firearm_id, make, model, serial_number="", firearm_type="", caliber="",
                         acquisition_date="", acquired_from="", purchase_price="",
@@ -212,14 +221,15 @@ class Api:
         """Edits identity/notes fields only; log number and disposition are
         untouched (disposition has its own editing action)."""
         with auto_backup.BACKUP_LOCK:
-            return firearms_service.update_firearm(
+            with db.connection_lock():
+                return firearms_service.update_firearm(
                 self._conn, self._log, firearm_id, make, model, serial_number, firearm_type, caliber,
                 acquisition_date, acquired_from, purchase_price,
                 estimated_value, insured_value, storage_location, notes,
                 sub_type, held_in_trust, trust_name, is_nfa,
                 nfa_form_type, nfa_stamp_date,
                 extension_data=extension_data, before_save=self._before_save,
-            )
+                )
 
     def update_disposition(self, firearm_id, status, date="", to="", address="", amount="", notes="",
                            extension_data=None):
@@ -227,10 +237,11 @@ class Api:
         clears the rest of the disposition fields, since the UI hides them
         once a firearm is owned again."""
         with auto_backup.BACKUP_LOCK:
-            return firearms_service.update_disposition(
+            with db.connection_lock():
+                return firearms_service.update_disposition(
                 self._conn, self._log, firearm_id, status, date, to, address, amount, notes,
                 extension_data=extension_data, before_save=self._before_save,
-            )
+                )
 
     def delete_firearm(self, firearm_id, export_backup_first=False, extension_data=None):
         """Delete a firearm and its photo and document files. The log number
@@ -242,10 +253,11 @@ class Api:
             if not exported.get("ok") or exported.get("cancelled"):
                 return exported
         with auto_backup.BACKUP_LOCK:
-            return firearms_service.delete_firearm(
+            with db.connection_lock():
+                return firearms_service.delete_firearm(
                 self._conn, self._window, self._log, firearm_id, False,
                 extension_data=extension_data, before_save=self._before_save,
-            )
+                )
 
     # --- photos -----------------------------------------------------------------
     def _import_photo_sources(self, firearm_id, row, cur, seq, has_primary, sources, written_paths):
@@ -254,7 +266,8 @@ class Api:
         )
 
     def _photo_import_result(self, firearm_id, added, fail_counts):
-        return photos_service._photo_import_result(self._conn, firearm_id, added, fail_counts)
+        with db.connection_lock():
+            return photos_service._photo_import_result(self._conn, firearm_id, added, fail_counts)
 
     def add_photos(self, firearm_id):
         """Opens a native multi-select file picker, copies each chosen image
@@ -264,7 +277,8 @@ class Api:
         if not picked:
             return {"ok": True, "cancelled": True}
         with auto_backup.BACKUP_LOCK:
-            return photos_service.import_picked_photos(self._conn, self._log, firearm_id, picked)
+            with db.connection_lock():
+                return photos_service.import_picked_photos(self._conn, self._log, firearm_id, picked)
 
     def add_photos_from_data(self, firearm_id, files):
         """Imports photos from raw bytes instead of a file path, for a
@@ -274,15 +288,18 @@ class Api:
         first-photo-becomes-primary rule with add_photos via
         _import_photo_sources, so nothing can drift between the two."""
         with auto_backup.BACKUP_LOCK:
-            return photos_service.add_photos_from_data(self._conn, self._log, firearm_id, files)
+            with db.connection_lock():
+                return photos_service.add_photos_from_data(self._conn, self._log, firearm_id, files)
 
     def delete_photo(self, photo_id):
         with auto_backup.BACKUP_LOCK:
-            return photos_service.delete_photo(self._conn, self._log, photo_id)
+            with db.connection_lock():
+                return photos_service.delete_photo(self._conn, self._log, photo_id)
 
     def set_primary_photo(self, photo_id):
         with auto_backup.BACKUP_LOCK:
-            return photos_service.set_primary_photo(self._conn, self._log, photo_id)
+            with db.connection_lock():
+                return photos_service.set_primary_photo(self._conn, self._log, photo_id)
 
     def get_photo_data(self, filename):
         """Returns a photo's bytes as a base64 data URI for in-app display.
@@ -292,14 +309,15 @@ class Api:
         return photos_service.get_photo_data(self._log, filename)
 
     def save_photo_copy(self, photo_id):
-        return photos_service.save_photo_copy(self._conn, self._window, self._log, photo_id)
+        return photos_service.save_photo_copy(lambda: self._conn, self._window, self._log, photo_id)
 
     def _photo_with_data(self, p: dict) -> dict:
         return photos_service._photo_with_data(p)
 
     # --- attachments --------------------------------------------------------
     def _get_attachments(self, firearm_id) -> list:
-        return attachments_service._get_attachments(self._conn, firearm_id)
+        with db.connection_lock():
+            return attachments_service._get_attachments(self._conn, firearm_id)
 
     def choose_attachments(self):
         """Step one of the two-step add flow: opens a native multi-select file
@@ -313,32 +331,35 @@ class Api:
         {lognum}_{seq} naming scheme, and inserts a row per file with a
         default label built from the original filename."""
         with auto_backup.BACKUP_LOCK:
-            return attachments_service.add_attachments(self._conn, self._log, firearm_id, paths)
+            with db.connection_lock():
+                return attachments_service.add_attachments(self._conn, self._log, firearm_id, paths)
 
     def rename_attachment(self, attachment_id, new_label):
         with auto_backup.BACKUP_LOCK:
-            return attachments_service.rename_attachment(self._conn, self._log, attachment_id, new_label)
+            with db.connection_lock():
+                return attachments_service.rename_attachment(self._conn, self._log, attachment_id, new_label)
 
     def open_attachment(self, attachment_id):
         """Opens a document with the OS default handler. Falls back to
         revealing it in File Explorer if there's no associated program."""
-        return attachments_service.open_attachment(self._conn, self._log, attachment_id)
+        return attachments_service.open_attachment(lambda: self._conn, self._log, attachment_id)
 
     def delete_attachment(self, attachment_id):
         with auto_backup.BACKUP_LOCK:
-            return attachments_service.delete_attachment(self._conn, self._log, attachment_id)
+            with db.connection_lock():
+                return attachments_service.delete_attachment(self._conn, self._log, attachment_id)
 
     def save_attachment_copy(self, attachment_id):
         """Copies a document's original file out to a location the user
         picks, for use from the delete-document confirmation ('save a copy
         first') so a deletion is never the only chance to keep the file."""
-        return attachments_service.save_attachment_copy(self._conn, self._window, self._log, attachment_id)
+        return attachments_service.save_attachment_copy(lambda: self._conn, self._window, self._log, attachment_id)
 
     # --- exports ------------------------------------------------------------
     def export_single_html(self, firearm_id):
         """Self-contained single-firearm export: one HTML file with photos
         embedded as base64 data URIs, so it can be opened or shared standalone."""
-        return export_service.export_single_html(self._conn, self._window, self._log, firearm_id)
+        return export_service.export_single_html(lambda: self._conn, self._window, self._log, firearm_id)
 
     def export_single_backup_zip(self, firearm_id):
         return self._export_single_backup_zip_internal(firearm_id)
@@ -347,7 +368,7 @@ class Api:
         """Zip containing the self-contained HTML plus the original photo
         files. Shared by the standalone export action and the delete flow's
         'Export a zip first' option."""
-        return export_service._export_single_backup_zip_internal(self._conn, self._window, self._log, firearm_id)
+        return export_service._export_single_backup_zip_internal(lambda: self._conn, self._window, self._log, firearm_id)
 
     def export_full(self, photo_depth="primary"):
         """Full collection export: one zip with an all-firearms HTML report,
@@ -355,22 +376,23 @@ class Api:
         photo_depth controls how many photos per firearm are included:
         'primary', 'all', or 'none'. Documents have no depth selector and are
         always fully included; they're the point of the backup."""
-        return export_service.export_full(self._conn, self._window, self._log, photo_depth)
+        return export_service.export_full(lambda: self._conn, self._window, self._log, photo_depth)
 
     # --- backup ---------------------------------------------------------------
     def create_backup(self):
         """Complete, restorable archive: a safe SQLite copy of the database
         plus every photo and document file it references, with a manifest.
         Separate from the exports above, which are share/print output."""
-        return backup_service.create_backup(self._conn, self._window, self._log)
+        return backup_service.create_backup(lambda: self._conn, self._window, self._log)
 
     def request_automatic_backup(self):
         """Create a requested automatic backup for an embedding edition."""
         data_folder = paths.app_dir()
         schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
-        result = auto_backup.create_backup(
-            self._conn, data_folder, schema_version, self._log, kind="requested"
-        )
+        with auto_backup.BACKUP_LOCK:
+            result = auto_backup.create_backup(
+                self._conn, data_folder, schema_version, self._log, kind="requested"
+            )
         return {"ok": result.ok, "status": result.status, "detail": result.detail, "warnings": list(result.warnings)}
 
     def get_backups_summary(self):
@@ -423,8 +445,9 @@ class Api:
         data_folder = paths.app_dir()
         schema_version = self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION
         try:
-            result = auto_backup.create_backup(self._conn, data_folder, schema_version, self._log,
-                                               kind="automatic", force=True)
+            with auto_backup.BACKUP_LOCK:
+                result = auto_backup.create_backup(self._conn, data_folder, schema_version, self._log,
+                                                   kind="automatic", force=True)
             if result.ok and auto_backup.check_backup_set(data_folder, result.name, schema_version).ok:
                 return {"ok": True}
             self._log(f"Automatic backup now failed: {result.detail}")
@@ -491,38 +514,39 @@ class Api:
                 if not before.ok or not auto_backup.check_backup_set(paths.app_dir(), before.name, schema_version).ok:
                     return backup_failed
                 before_name = before.name
-                self.close_conn()
-                protected = tuple(name for name in (before_name, self._restore_automatic_name) if name)
-                result = restore_service.restore_commit(staging, self._log, protected)
-                if result.get("recovery_required"):
-                    platform_win._show_zip_restore_recovery_required_error(
-                        paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
-                    )
-                    if self._window is not None:
-                        app_window_service.request_close(
-                            self._window, self._log,
-                            "restore_commit: couldn't close window after recovery-required result",
+                with db.connection_lock():
+                    self.close_conn()
+                    protected = tuple(name for name in (before_name, self._restore_automatic_name) if name)
+                    result = restore_service.restore_commit(staging, self._log, protected)
+                    if result.get("recovery_required"):
+                        platform_win._show_zip_restore_recovery_required_error(
+                            paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
                         )
+                        if self._window is not None:
+                            app_window_service.request_close(
+                                self._window, self._log,
+                                "restore_commit: couldn't close window after recovery-required result",
+                            )
+                        return result
+                    db_path = os.path.join(paths.app_dir(), config.DB_FILENAME)
+                    try:
+                        opener = self._app_description.open_database if self._app_description else db.open_db
+                        schema_version = (self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION)
+                        self.set_conn(opener(db_path, schema_version))
+                        pending = zip_restore_recovery.read_record(paths.app_dir())
+                        if result.get("ok") and pending and pending.get("extension_pending"):
+                            restorer = auto_backup.restore_extension_data if auto_backup._extension_data_restorer else None
+                            completion = zip_restore_recovery.finish_extension_restore(
+                                paths.app_dir(), pending, restorer, self._log
+                            )
+                            if completion == "extension_pending":
+                                result["extension_pending"] = True
+                                result["extension_warning"] = "The restore finished but the extension's details were not put back yet."
+                    except Exception as e:
+                        self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
+                        if result.get("ok"):
+                            result = {"ok": False, "error": "The restore finished but the app couldn't reopen the database. Restart the app."}
                     return result
-                db_path = os.path.join(paths.app_dir(), config.DB_FILENAME)
-                try:
-                    opener = self._app_description.open_database if self._app_description else db.open_db
-                    schema_version = (self._app_description.schema_version if self._app_description else config.SCHEMA_VERSION)
-                    self.set_conn(opener(db_path, schema_version))
-                    pending = zip_restore_recovery.read_record(paths.app_dir())
-                    if result.get("ok") and pending and pending.get("extension_pending"):
-                        restorer = auto_backup.restore_extension_data if auto_backup._extension_data_restorer else None
-                        completion = zip_restore_recovery.finish_extension_restore(
-                            paths.app_dir(), pending, restorer, self._log
-                        )
-                        if completion == "extension_pending":
-                            result["extension_pending"] = True
-                            result["extension_warning"] = "The restore finished but the extension's details were not put back yet."
-                except Exception as e:
-                    self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
-                    if result.get("ok"):
-                        result = {"ok": False, "error": "The restore finished but the app couldn't reopen the database. Restart the app."}
-                return result
         finally:
             # A failed restore leaves its staged copy behind, and a window
             # closed mid-restore skipped discarding it, so it goes here.
@@ -567,9 +591,10 @@ class Api:
         extension_fields = (
             self._app_description.import_extension_fields if self._app_description else ()
         )
-        return imports_service.import_csv_preview(
-            self._conn, self._log, rows, mapping, extension_fields
-        )
+        with db.connection_lock():
+            return imports_service.import_csv_preview(
+                self._conn, self._log, rows, mapping, extension_fields
+            )
 
     def import_csv_commit(self, records, extension_data=None):
         """Stage 3: import only the rows the user accepted, in a single
@@ -578,9 +603,10 @@ class Api:
         number; an imported Log Number column is never honored. The core
         ignores extension_data."""
         with auto_backup.BACKUP_LOCK:
-            return imports_service.import_csv_commit(
-                self._conn, self._log, records, before_save=self._before_save
-            )
+            with db.connection_lock():
+                return imports_service.import_csv_commit(
+                    self._conn, self._log, records, before_save=self._before_save
+                )
 
     # --- preferences (local file, not stored in the db) ----------------------
     def _load_theme(self) -> str:

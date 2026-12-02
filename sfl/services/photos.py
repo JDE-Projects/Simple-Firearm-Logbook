@@ -18,6 +18,7 @@ from sfl.images import (
     photo_failure_warning,
 )
 from sfl import storage
+from sfl.db import connection_lock, resolve_connection
 
 IMAGE_FILE_TYPES = ("Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff)",)
 
@@ -376,20 +377,22 @@ def get_photo_data(log, filename):
 def save_photo_copy(conn, window, log, photo_id):
     """Copy a stored photo to a location selected by the user."""
     try:
-        row = conn.execute(
-            "SELECT photos.*, firearms.log_number FROM photos "
-            "JOIN firearms ON firearms.id=photos.firearm_id WHERE photos.id=?",
-            (photo_id,),
-        ).fetchone()
-        if row is None:
-            return {"ok": False, "error": "That photo no longer exists."}
-        full = paths._safe_photo_path(row["filename"])
-        if full is None or not os.path.isfile(full):
-            return {"ok": False, "missing": True, "error": "That photo file is missing."}
-        photos = _get_photos(conn, row["firearm_id"])
-        position = next(i for i, photo in enumerate(photos, start=1) if photo["id"] == photo_id)
-        ext = os.path.splitext(row["filename"])[1]
-        default_name = paths.sanitize_filename(f"SFL-{row['log_number']}_{position:02d}{ext}")
+        with connection_lock():
+            conn = resolve_connection(conn)
+            row = conn.execute(
+                "SELECT photos.*, firearms.log_number FROM photos "
+                "JOIN firearms ON firearms.id=photos.firearm_id WHERE photos.id=?",
+                (photo_id,),
+            ).fetchone()
+            if row is None:
+                return {"ok": False, "error": "That photo no longer exists."}
+            full = paths._safe_photo_path(row["filename"])
+            if full is None or not os.path.isfile(full):
+                return {"ok": False, "missing": True, "error": "That photo file is missing."}
+            photos = _get_photos(conn, row["firearm_id"])
+            position = next(i for i, photo in enumerate(photos, start=1) if photo["id"] == photo_id)
+            ext = os.path.splitext(row["filename"])[1]
+            default_name = paths.sanitize_filename(f"SFL-{row['log_number']}_{position:02d}{ext}")
         dialog_kwargs = {
             "save_filename": default_name,
             "file_types": ("JPEG Images (*.jpg;*.jpeg)",),

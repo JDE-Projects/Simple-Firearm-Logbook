@@ -1,9 +1,38 @@
 """SQLite schema creation, additive migrations, and the small row/dict
 helpers shared by every service that reads a firearms row."""
 import sqlite3
+import threading
 
 from sfl.config import PRO_APPLICATION_ID, SCHEMA_VERSION
 from sfl import storage
+
+
+_CONNECTION_LOCK = threading.RLock()
+
+
+def connection_lock():
+    """Return the lock protecting all live database-connection access.
+
+    Acquire ``auto_backup.BACKUP_LOCK`` before this lock when both are needed;
+    never acquire the backup lock while holding this one. An embedding app
+    which already serializes bridge calls with its own lock must install that
+    lock with :func:`set_connection_lock` before launch.
+    """
+    return _CONNECTION_LOCK
+
+
+def set_connection_lock(lock):
+    """Install the lock used to serialize live database-connection access."""
+    global _CONNECTION_LOCK
+    _CONNECTION_LOCK = lock
+
+
+def resolve_connection(conn):
+    """Return the live connection from a connection or a zero-argument getter.
+
+    A sqlite3.Connection is itself callable, so it is recognized by type
+    before anything else is treated as a getter."""
+    return conn if isinstance(conn, sqlite3.Connection) else conn()
 
 
 class NewerSchemaError(Exception):

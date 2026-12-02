@@ -1402,7 +1402,10 @@ function formatSize(numBytes){
 async function loadFirearms(){
   if (!api()) return;
   const r = await api().list_firearms();
-  if (!r || !r.ok) return;
+  if (!r || !r.ok) {
+    showToast((r && r.error) || "Couldn't load the firearms list.");
+    return;
+  }
   FIREARMS = r.firearms;
   renderOwnedCounter();
   renderTable();
