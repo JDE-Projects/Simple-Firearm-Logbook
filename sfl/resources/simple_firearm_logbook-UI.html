@@ -2881,11 +2881,16 @@ async function runBackup(){
   }
   const c = r.counts || {};
   const stats = statHtml(c.firearms||0, "Firearms") + statHtml(c.photos||0, "Photos") + statHtml(c.attachments||0, "Documents");
+  const warningNote = r.warning ? esc(r.warning) : "";
   if (r.missing && r.missing.length){
     const list = r.missing.map(esc).join("<br>");
     const note = `${r.missing.length} file(s) could not be found on disk and were left out of the ` +
       `archive. They are listed in the backup's manifest:<span class="files">${list}</span>`;
-    showBackupResultModal("warn", "Backup partly complete", r.path, stats, note);
+    showBackupResultModal("warn", "Backup partly complete", r.path, stats, warningNote ? `${warningNote}<br><br>${note}` : note);
+    return;
+  }
+  if (warningNote){
+    showBackupResultModal("warn", "Backup saved with a warning", r.path, stats, warningNote);
     return;
   }
   showBackupResultModal("ok", "Backup complete", r.path, stats, null);
