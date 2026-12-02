@@ -226,7 +226,9 @@ def recover(api, db_path: str, schema_version: int) -> RestoreResult | None:
         return RestoreResult("restore_stopped")
 
 
-def _pick_backup(api, db_path: str, schema_version: int) -> tuple[str, str] | None:
+def _pick_backup(api, db_path: str, schema_version: int) -> tuple[str, str, str | None] | None:
+    """Return the newest usable backup's name, timestamp, and key marker.
+    The key marker is None for a legacy launch backup, which has none."""
     folder = _path(os.path.dirname(db_path), config.BACKUPS_DIRNAME)
     for backup in auto_backup.list_backups(os.path.dirname(db_path)):
         if backup.get("unreadable"):
@@ -236,11 +238,12 @@ def _pick_backup(api, db_path: str, schema_version: int) -> tuple[str, str] | No
         checked = auto_backup.check_backup_set(os.path.dirname(db_path), name, schema_version)
         if checked.ok:
             try:
-                with storage.current().open_records_backup(_path(folder, name)) as conn:
+                key_marker = auto_backup._read_list(_path(folder, auto_backup._list_name(name)))["key_marker"]
+                with storage.current().open_records_backup(_path(folder, name), key_marker) as conn:
                     records_checked = launch_backup.check_backup_connection(conn, schema_version)
                 if records_checked.ok and not records_checked.newer:
                     _log(api, "selected automatic backup")
-                    return name, _backup_timestamp(name)
+                    return name, _backup_timestamp(name), key_marker
                 _log(api, f"skipped automatic backup ({'newer schema' if records_checked.newer else records_checked.detail})")
             except Exception as error:  # noqa: BLE001 - fall through to the next backup.
                 _log(api, f"skipped automatic backup ({describe_error(error)})")
@@ -255,7 +258,7 @@ def _pick_backup(api, db_path: str, schema_version: int) -> tuple[str, str] | No
         checked = launch_backup.check_backup(_path(folder, name), schema_version)
         if checked.ok and not checked.newer:
             _log(api, "selected backup")
-            return name, _backup_timestamp(name)
+            return name, _backup_timestamp(name), None
         _log(api, f"skipped backup ({'newer schema' if checked.newer else checked.detail})")
     _log(api, "no usable launch backup was found")
     return None
@@ -288,7 +291,7 @@ def restore_damaged(api, db_path: str, schema_version: int) -> RestoreResult:
     picked = _pick_backup(api, db_path, schema_version)
     if picked is None:
         return RestoreResult("damaged_no_backup")
-    backup_name, backup_timestamp = picked
+    backup_name, backup_timestamp, key_marker = picked
     folder = os.path.dirname(db_path)
     token = uuid.uuid4().hex[:8]
     kept_name = f"simple_firearm_logbook.damaged-{datetime.datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')}-{token}.db"
@@ -297,7 +300,11 @@ def restore_damaged(api, db_path: str, schema_version: int) -> RestoreResult:
               "kept_journal_name": kept_name + "-journal", "kept_temporary_name": f".sfl_launch_restore_keep-{token}.db.tmp"}
     staged = _path(folder, record["staged_name"])
     try:
-        _copy_durable(_path(_path(folder, config.BACKUPS_DIRNAME), backup_name), staged)
+        source = _path(_path(folder, config.BACKUPS_DIRNAME), backup_name)
+        if key_marker is None:
+            _copy_durable(source, staged)
+        else:
+            storage.current().restore_records_backup(source, staged, key_marker)
         conn = sqlite3.connect(launch_backup.database_uri(staged, "rw"), uri=True, timeout=5.0)
         try:
             conn.row_factory = sqlite3.Row

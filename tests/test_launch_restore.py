@@ -1,4 +1,5 @@
 """Tests for crash-safe automatic launch restore."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -6,8 +7,8 @@ import threading
 
 import pytest
 
-from sfl import config, db, startup
-from sfl.services import launch_backup, launch_restore
+from sfl import config, db, startup, storage
+from sfl.services import auto_backup, launch_backup, launch_restore
 
 
 class FakeApi:
@@ -550,3 +551,97 @@ def test_pending_swapped_restore_missing_or_zero_live_stops(tmp_path, missing):
 
     assert startup.prepare_database(FakeApi(), str(live), config.SCHEMA_VERSION).outcome == "restore_stopped"
     assert not live.exists() if missing else live.stat().st_size == 0
+
+
+PROTECTED_PREFIX = b"PROTECTED:"
+
+
+class ProtectedRecordsStorage(storage.PlainFileStorage):
+    """Storage whose automatic-backup records files plain SQLite cannot open.
+    It opens or restores them only when given the matching key marker."""
+
+    def __init__(self, work_folder):
+        self.work_folder = work_folder
+        self.restored_markers = []
+
+    def backup_key_marker(self):
+        return "key-1"
+
+    def write_records_backup(self, conn, dest_path):
+        super().write_records_backup(conn, dest_path)
+        with open(dest_path, "rb") as file:
+            plain = file.read()
+        with open(dest_path, "wb") as file:
+            file.write(PROTECTED_PREFIX + plain)
+
+    def _plain(self, path, key_marker):
+        if key_marker != "key-1":
+            raise ValueError("backup key does not match")
+        with open(path, "rb") as file:
+            data = file.read()
+        if not data.startswith(PROTECTED_PREFIX):
+            raise ValueError("records backup is not protected")
+        return data[len(PROTECTED_PREFIX):]
+
+    @contextlib.contextmanager
+    def open_records_backup(self, path, key_marker=None):
+        opened = os.path.join(self.work_folder, "opened.db")
+        with open(opened, "wb") as file:
+            file.write(self._plain(path, key_marker))
+        conn = sqlite3.connect(opened)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def restore_records_backup(self, src_path, dest_path, key_marker):
+        plain = self._plain(src_path, key_marker)
+        with open(dest_path, "wb") as file:
+            file.write(plain)
+        self.restored_markers.append(key_marker)
+
+
+@pytest.fixture
+def protected_storage(tmp_path):
+    work = tmp_path / "storage-work"
+    work.mkdir()
+    installed = ProtectedRecordsStorage(str(work))
+    storage.install(installed)
+    try:
+        yield installed
+    finally:
+        storage.install(None)
+
+
+def test_protected_automatic_backup_restores_through_storage(tmp_path, protected_storage):
+    data = tmp_path / "data"
+    data.mkdir()
+    live = data / config.DB_FILENAME
+    _good(live, "backup")
+    conn = db.open_db(str(live), config.SCHEMA_VERSION)
+    try:
+        saved = auto_backup.create_backup(conn, str(data), config.SCHEMA_VERSION, lambda _: None)
+    finally:
+        conn.close()
+    assert saved.ok
+    backup_path = data / config.BACKUPS_DIRNAME / saved.name
+    assert backup_path.read_bytes().startswith(PROTECTED_PREFIX)
+    live.write_bytes(b"not SQLite")
+
+    result = startup.prepare_database(FakeApi(), str(live), config.SCHEMA_VERSION)
+
+    assert result.outcome == "ready"
+    assert protected_storage.restored_markers == ["key-1"]
+    assert result.conn.execute("SELECT log_number FROM firearms").fetchone()[0] == "backup"
+    result.conn.close()
+
+
+def test_legacy_backup_still_restores_with_protected_storage(tmp_path, protected_storage):
+    live, _ = _damaged_with_backup(tmp_path)
+
+    result = startup.prepare_database(FakeApi(), str(live), config.SCHEMA_VERSION)
+
+    assert result.outcome == "ready"
+    assert protected_storage.restored_markers == []
+    assert result.conn.execute("SELECT log_number FROM firearms").fetchone()[0] == "backup"
+    result.conn.close()
