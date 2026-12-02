@@ -143,6 +143,11 @@
       "fixture": "tools/ui_check/fixture_theme_save_fail.py",
       "timeout_s": 120
     },
+    "backup-location-fail": {
+      "script": "tools/ui_check/backup_location_fail.js",
+      "fixture": "tools/ui_check/fixture_backup_location_fail.py",
+      "timeout_s": 180
+    },
     "startup-check-off": {
       "script": "tools/ui_check/startup_check_off.js",
       "fixture": "tools/ui_check/fixture_startup_check_off.py",
