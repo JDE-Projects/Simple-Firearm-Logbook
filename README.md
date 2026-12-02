@@ -23,7 +23,7 @@ If you enjoyed this project and would like to buy me a coffee, check out my [Ko-
 - CSV import to bring in an existing collection, with a preview and per-row checks before anything is saved.
 - Single-firearm HTML export with embedded photos, ready to share or archive standalone.
 - Full-collection zip export: an HTML report, a CSV of every field, and the original photos.
-- Backup and restore: save a single zip holding your whole logbook (database, photos, and documents), then restore it later with a preview and a safe swap that keeps your current data until the restore succeeds.
+- Backup and restore: automatic copies at launch and close, plus a saved zip you can keep elsewhere and restore later.
 - Print-friendly export layout, independent of the app's own theme.
 - Fully offline: your collection data never leaves the machine.
 
@@ -86,10 +86,11 @@ pipeline from this repo. You can also check the file against the published
 6. Export a single firearm to HTML, or export the full collection to a zip with a report, CSV, and photos, for your own records.
 
 ## Backup and restore
-The File menu has **Back up logbook…** and **Restore from backup…** items for keeping a complete, restorable copy of your logbook.
+The File menu has **Backups** and **Restore a backup…** for keeping and recovering a complete copy of your logbook.
 
-- **Back up logbook…** saves one `.zip` file (default name like `SFL_Backup_09012026_1430.zip`) holding a safe copy of your database, every photo, and every document, plus a small inventory list. Put it somewhere off the machine (a USB stick or another drive) so a lost or dead PC doesn't take your records with it. If a photo or document the logbook expects is missing from disk, the backup records that rather than failing quietly.
-- **Restore from backup…** reads a backup `.zip` back in. You first see a preview of what it contains (how many firearms, photos, and documents, plus any warnings) before anything changes. When you confirm, the app first saves a backup of your current logbook on its own, with no question asked, into the `backups` folder next to the app. If that backup can't be made, the restore stops and nothing changes. Your current logbook is then moved aside, not deleted, and only removed once the restore succeeds, so a problem partway through leaves your existing data intact. If the app is closed or crashes partway through a restore, the next time it opens it either finishes the restore or undoes it, so you get either your old logbook or the backup's, never a mix of the two. The database has to be complete and readable for a restore to go ahead; a few missing photos or documents are only a warning, not a stop.
+- The app automatically saves a copy when it opens and when it closes, whenever something has changed since the last one. The copies hold your logbook, photos, and documents, live in the `backups` folder next to the app, and go back about a month. Your first automatic backup runs after the window opens, behind a cover that shows how many photos and documents have been copied. The **Backups** window shows the last automatic backup, how many are kept and their space used, any backup problem, and a button to delete all automatic backups. Deleting them does not change your current logbook, but it permanently removes those recovery copies.
+- In **Backups**, **Save a backup…** saves one zip file holding your whole logbook, including your database, photos, and documents. Put it somewhere off the machine, such as a USB stick or another drive, so a lost or dead PC does not take your records with it. If a photo or document the logbook expects is missing from disk, the saved backup records that rather than failing quietly.
+- **Restore a backup…** lets you choose an automatic backup or a zip you saved yourself, then shows its details before you confirm. The app first saves your current logbook as a **Pre-restore** backup. If that cannot be made, the restore stops and nothing changes. After restoring, choose that Pre-restore backup from **File > Restore a backup…** to undo the restore. Your current logbook is moved aside until the restore succeeds, so an interrupted restore finishes or is undone the next time the app opens. The database has to be complete and readable for a restore to go ahead; missing photos or documents are a warning, not a stop.
 
 Restore replaces your whole logbook with the backup's contents, so use it to move your collection to another machine or to recover, not to merge two logbooks.
 
