@@ -130,7 +130,7 @@ export default async function doubleSubmit(helpers) {
   await click("#exportFullOkBtn");
   await waitFor(`!${isOpen("exportFullModalScrim")}`, 5000);
 
-  // f) delete firearm, with "Export backup first" off so no Save dialog opens
+  // f) delete firearm, with "Export a zip first" off so no Save dialog opens
   await evaluate("slowHook('deleteFirearm')");
   await click("button[onclick='openDeleteFirearmModal()']");
   await waitFor(isOpen("deleteFirearmModalScrim"), 5000);

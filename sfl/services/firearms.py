@@ -318,7 +318,7 @@ def update_disposition(conn, log, firearm_id, status, date="", to="", address=""
 
 def delete_firearm(conn, window, log, firearm_id, export_backup_first=False, extension_data=None, before_save=None):
     """Delete a firearm and its photo and document files. The log number
-    is never reissued. If export_backup_first is set, a backup zip is
+    is never reissued. If export_backup_first is set, an export zip is
     produced (with its own save dialog) before anything is deleted;
     cancelling that save dialog cancels the whole delete."""
     from sfl.services import export as export_service

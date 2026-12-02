@@ -9,9 +9,10 @@ the manifest, zip still produced), and the manifest's format/schema version
 fields.
 
 Also covers the extension step after each save dialog (full backup, single
-firearm HTML export, single firearm backup, collection export): the dialog
+firearm HTML export, single firearm export zip, collection export): the dialog
 cannot enforce a file type, so a chosen name without the expected extension
-gets it added, and a name that already ends in it is left alone.
+gets it added, and a name that already ends in it is left alone. The
+single firearm zip's save dialog suggests an export name, not a backup one.
 """
 
 import hashlib
@@ -221,7 +222,7 @@ def test_export_zips_stream_files_without_whole_file_reads(tmp_path, monkeypatch
 _SAVE_ACTIONS = [
     pytest.param(lambda conn, window, log, fid: backup.create_backup(conn, window, log), ".zip", id="full-backup"),
     pytest.param(export.export_single_html, ".html", id="single-html"),
-    pytest.param(export.export_single_backup_zip, ".zip", id="single-backup"),
+    pytest.param(export.export_single_backup_zip, ".zip", id="single-zip"),
     pytest.param(lambda conn, window, log, fid: export.export_full(conn, window, log), ".zip", id="collection-export"),
 ]
 
@@ -264,5 +265,23 @@ def test_save_keeps_existing_extension_in_any_case(tmp_path, monkeypatch, action
         assert r["path"] == str(typed)
         assert typed.is_file()
         assert sorted(os.listdir(typed.parent)) == [typed.name]
+    finally:
+        conn.close()
+
+
+def test_single_zip_suggests_export_file_name(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    seen = {}
+
+    class Dialog:
+        def create_file_dialog(self, *args, **kwargs):
+            seen.update(kwargs)
+            return None
+
+    try:
+        fid = conn.execute("SELECT id FROM firearms WHERE log_number='00001'").fetchone()["id"]
+        r = export._export_single_backup_zip_internal(conn, Dialog(), lambda _: None, fid)
+        assert r == {"ok": True, "cancelled": True}
+        assert seen["save_filename"] == "00001 Glock 19 export.zip"
     finally:
         conn.close()

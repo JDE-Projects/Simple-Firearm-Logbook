@@ -570,7 +570,7 @@ input[type="radio"]:focus-visible,
           <button type="button" class="btn" onclick="openEditFirearmModal()">Edit</button>
           <button type="button" class="btn" onclick="openDispositionModal()">Record disposition</button>
           <button type="button" class="btn" onclick="runExportSingleHtml()">Export HTML</button>
-          <button type="button" class="btn" onclick="runExportSingleBackupZip()">Backup zip</button>
+          <button type="button" class="btn" onclick="runExportSingleBackupZip()">Export zip</button>
           <button type="button" class="btn danger" onclick="openDeleteFirearmModal()">Delete</button>
         </div>
       </div>
@@ -839,7 +839,7 @@ input[type="radio"]:focus-visible,
       <div class="m-msg" id="delFirearmMsg"></div>
       <div class="checkbox-row">
         <input type="checkbox" id="delExportFirst" checked>
-        <label for="delExportFirst">Export backup first</label>
+        <label for="delExportFirst">Export a zip first</label>
       </div>
       <div id="deleteFirearmSlot"></div>
       <div class="err" id="del-firearm-err"></div>
@@ -2906,9 +2906,9 @@ async function runExportSingleBackupZip(){
   if (!api() || !currentFirearm) return;
   const r = await api().export_single_backup_zip(currentFirearm.id);
   if (!r) return;
-  if (!r.ok){ showToast(r.error || "Couldn't create the backup zip."); return; }
+  if (!r.ok){ showToast(r.error || "Couldn't create the export zip."); return; }
   if (r.cancelled) return;
-  showDetailExportNote("Backup saved to " + r.path);
+  showDetailExportNote("Export saved to " + r.path);
 }
 
 function openExportFullModal(){
