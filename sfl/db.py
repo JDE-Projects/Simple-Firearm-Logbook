@@ -22,7 +22,12 @@ def connection_lock():
 
 
 def set_connection_lock(lock):
-    """Install the lock used to serialize live database-connection access."""
+    """Install the lock used to serialize live database-connection access.
+
+    The lock must be reentrant, like ``threading.RLock``: ``Api.restore_commit``
+    holds it while calling ``close_conn`` and ``set_conn``, which take it
+    again, so a non-reentrant lock would hang a restore.
+    """
     global _CONNECTION_LOCK
     _CONNECTION_LOCK = lock
 
