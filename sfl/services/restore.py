@@ -30,6 +30,9 @@ MAX_BACKUP_MEMBERS = 200_000
 MAX_CENTRAL_DIRECTORY_BYTES = 64 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 DISK_SPACE_ERROR = "There isn't enough free disk space to restore this backup."
+# Staged extension data. Written only from a validated manifest or details
+# file, so a zip member that would land on this name is refused.
+EXTENSION_DATA_FILENAME = ".sfl_extension_data"
 # A staging folder touched more recently than this is left alone by the
 # launch sweep: the free and Pro editions share the prefix, so another
 # running copy of the app may be showing a restore preview from it.
@@ -137,7 +140,7 @@ def stage_automatic_backup(data_folder, name, staging_dir, log, schema_version):
             storage.current().restore_stored_file(source, destination, key_marker)
         details = json.loads(storage.current().read_backup_details(os.path.join(folder, payload["details"]["name"]), key_marker).decode("utf-8"))
         if details.get("extension_data") is not None:
-            with open(os.path.join(staging_dir, ".sfl_extension_data"), "wb") as file:
+            with open(os.path.join(staging_dir, EXTENSION_DATA_FILENAME), "wb") as file:
                 file.write(base64.b64decode(details["extension_data"], validate=True))
         return _preview_staged(staging_dir, {**payload, **details, "integrity_warnings": warnings}, log, schema_version)
     except Exception as error:  # noqa: BLE001
@@ -170,9 +173,15 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
                 reader.seek(0)
                 with zipfile.ZipFile(reader) as zf:
                     members = []
+                    reserved = os.path.normcase(
+                        os.path.join(os.path.realpath(staging_dir), EXTENSION_DATA_FILENAME)
+                    )
                     for member in zf.infolist():
                         full = paths._safe_resolve_path(staging_dir, member.filename)
                         if full is None:
+                            return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+                        if os.path.normcase(full) == reserved:
+                            log("inspect_backup refused a zip member named like the extension data file")
                             return {"ok": False, "error": "That backup file looks corrupted or unsafe."}
                         members.append((member, full))
                     try:
@@ -218,7 +227,7 @@ def inspect_backup(zip_path, staging_dir, log, schema_version=config.SCHEMA_VERS
             return {"ok": False, "error": "That backup file is missing its manifest."}
         if manifest.get("extension_data") is not None:
             try:
-                with open(os.path.join(staging_dir, ".sfl_extension_data"), "wb") as file:
+                with open(os.path.join(staging_dir, EXTENSION_DATA_FILENAME), "wb") as file:
                     file.write(base64.b64decode(manifest["extension_data"], validate=True))
             except Exception as error:  # noqa: BLE001 - invalid extension bytes are unsafe input.
                 log(f"inspect_backup extension data failed ({describe_error(error)})")
@@ -365,7 +374,7 @@ def restore_commit(staging_dir, log, protected_backups=()):
     try:
         record = zip_restore_recovery.make_record(base, staging_dir)
         record["protected_backups"] = list(protected_backups)
-        record["extension_pending"] = os.path.isfile(os.path.join(staging_dir, ".sfl_extension_data"))
+        record["extension_pending"] = os.path.isfile(os.path.join(staging_dir, EXTENSION_DATA_FILENAME))
         for _, filename, kind in zip_restore_recovery.PARTS:
             staged = os.path.join(staging_dir, filename)
             if kind == "file" and os.path.isfile(staged):

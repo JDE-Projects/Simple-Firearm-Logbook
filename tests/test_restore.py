@@ -204,6 +204,28 @@ def test_restore_refuses_oversized_manifest(tmp_path, monkeypatch):
     assert not staging.exists()
 
 
+@pytest.mark.parametrize("member_name", [
+    ".sfl_extension_data",
+    ".SFL_EXTENSION_DATA",
+    f"{config.PHOTOS_DIRNAME}/../.sfl_extension_data",
+])
+def test_restore_refuses_planted_extension_data_member(tmp_path, monkeypatch, member_name):
+    source_dir = tmp_path / "source"
+    dest_zip = tmp_path / "backup.zip"
+    source_dir.mkdir()
+    _build_backup(tmp_path, monkeypatch, source_dir, dest_zip)
+    assert "extension_data" not in _load_manifest(dest_zip)
+    _rewrite_zip(dest_zip, lambda entries: entries.__setitem__(member_name, b"planted"))
+
+    staging = tmp_path / "staging"
+    messages, log = _log_collector()
+    preview = inspect_backup(str(dest_zip), str(staging), log)
+
+    assert preview == {"ok": False, "error": "That backup file looks corrupted or unsafe."}
+    assert not staging.exists()
+    assert any("extension data file" in message for message in messages)
+
+
 def test_restore_disk_full_during_extraction_reports_space(tmp_path, monkeypatch):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
