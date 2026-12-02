@@ -234,7 +234,7 @@ def _build_full_report_html(firearms: list, photos_by_firearm: dict, attachments
 </head><body>
 <div class="report">
 <h1>{_esc_html(title)}</h1>
-<div class="report-meta">Generated {generated}, {len(firearms)} firearm(s)</div>
+<div class="report-meta">Generated {generated}, {len(firearms)} firearm{"" if len(firearms) == 1 else "s"}</div>
 {"".join(cards)}
 </div>
 </body></html>"""

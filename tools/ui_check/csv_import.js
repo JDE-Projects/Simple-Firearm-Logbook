@@ -35,7 +35,7 @@ export default async function csvImport(helpers) {
   await waitFor(doneVisible(), 20000);
   const doneA = await evaluate("document.getElementById('import-done-note').textContent");
   const afterA = count(await firearms());
-  check("the first import completes with three firearms", doneA.includes("Imported 3 firearm(s)."), doneA);
+  check("the first import completes with three firearms", doneA.includes("Imported 3 firearms."), doneA);
   check("the first import adds exactly three firearms", afterA === before + 3, `${before} -> ${afterA}`);
   await screenshot("csv-import-done");
   await click("#importOkBtn");
@@ -104,7 +104,7 @@ export default async function csvImport(helpers) {
   const doneCalls = hookCalls.filter(call => call.hook === "done");
   check("the successful collect hook receives the two checked records",
     collectCalls.length === 2 && collectCalls[1].records === 2, JSON.stringify(collectCalls));
-  check("the second import completes with two firearms", doneB.includes("Imported 2 firearm(s)."), doneB);
+  check("the second import completes with two firearms", doneB.includes("Imported 2 firearms."), doneB);
   check("the second import adds exactly two firearms", afterB === afterA + 2, `${afterA} -> ${afterB}`);
   check("done receives the successful result once",
     doneCalls.length === 1 && doneCalls[0].records === 2 && doneCalls[0].result && doneCalls[0].result.ok === true,

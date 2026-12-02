@@ -164,7 +164,7 @@ export default async function doubleSubmit(helpers) {
   await waitFor("document.getElementById('import-done-note').style.display === 'block'", 20000);
   const doneText = await evaluate("document.getElementById('import-done-note').textContent");
   check("import: a double click imports the rows once",
-    doneText.includes("Imported 3 firearm(s).") && (await firearms()).length === before + 3,
+    doneText.includes("Imported 3 firearms.") && (await firearms()).length === before + 3,
     `${doneText} | ${(await firearms()).length}`);
   check("import: the import ran once", (await collects("csvImport")) === 1, String(await collects("csvImport")));
   const okOn = await evaluate("!document.getElementById('importOkBtn').disabled");

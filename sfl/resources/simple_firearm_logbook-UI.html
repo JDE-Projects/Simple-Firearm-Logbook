@@ -3127,7 +3127,7 @@ async function runImportCommitNow(){
   $("importModalTitle").textContent = "Import complete";
   $("importModalMsg").textContent = "";
   const note = $("import-done-note");
-  note.textContent = `Imported ${r.imported} firearm(s).`;
+  note.textContent = `Imported ${countLabel(r.imported, "firearm")}.`;
   note.style.display = "block";
   $("importMapStep").style.display = "none";
   $("importPreviewStep").style.display = "none";
