@@ -16,6 +16,7 @@ single firearm zip's save dialog suggests an export name, not a backup one.
 """
 
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -191,6 +192,95 @@ def test_backup_streams_files_without_whole_file_reads(tmp_path, monkeypatch):
             inventory = json.loads(zipped.read("manifest.json"))["inventory"]
         entry = next(item for item in inventory if item["path"] == doc_filename)
         assert entry == {"path": doc_filename, "size": len(document), "sha256": hashlib.sha256(document).hexdigest()}
+    finally:
+        conn.close()
+
+
+def test_failed_mid_write_keeps_previous_backup(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        dest = tmp_path / "out" / "backup.zip"
+        os.makedirs(dest.parent, exist_ok=True)
+        dest.write_bytes(b"previous backup")
+
+        def failing_reader(full_path):
+            raise OSError("forced read failure")
+
+        monkeypatch.setattr(storage.current(), "open_stored_reader", failing_reader)
+        messages, log = _log_collector()
+
+        result = _write_backup_zip(conn, str(dest), log)
+
+        assert result == {"ok": False, "error": "Couldn't create the backup."}
+        assert dest.read_bytes() == b"previous backup"
+        assert sorted(os.listdir(dest.parent)) == ["backup.zip"]
+        assert any("_write_backup_zip failed" in m for m in messages)
+        assert not any(m.startswith("Backup created") for m in messages)
+    finally:
+        conn.close()
+
+
+def test_failed_writer_close_keeps_previous_backup(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        dest = tmp_path / "out" / "backup.zip"
+        os.makedirs(dest.parent, exist_ok=True)
+        dest.write_bytes(b"previous backup")
+
+        class FailingClose(io.BytesIO):
+            failed = False
+
+            def close(self):
+                if not self.failed:
+                    self.failed = True
+                    raise OSError("forced close failure")
+                super().close()
+
+        monkeypatch.setattr(storage.current(), "open_backup_writer", lambda path: FailingClose())
+
+        result = _write_backup_zip(conn, str(dest), lambda _: None)
+
+        assert result["ok"] is False
+        assert dest.read_bytes() == b"previous backup"
+        assert sorted(os.listdir(dest.parent)) == ["backup.zip"]
+    finally:
+        conn.close()
+
+
+def test_failed_final_move_keeps_previous_backup(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        dest = tmp_path / "out" / "backup.zip"
+        os.makedirs(dest.parent, exist_ok=True)
+        dest.write_bytes(b"previous backup")
+
+        def failing_replace(src, dst):
+            raise PermissionError("forced move failure")
+
+        monkeypatch.setattr(backup.os, "replace", failing_replace)
+
+        result = _write_backup_zip(conn, str(dest), lambda _: None)
+
+        assert result["ok"] is False
+        assert dest.read_bytes() == b"previous backup"
+        assert sorted(os.listdir(dest.parent)) == ["backup.zip"]
+    finally:
+        conn.close()
+
+
+def test_successful_backup_replaces_previous_file(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        dest = tmp_path / "out" / "backup.zip"
+        os.makedirs(dest.parent, exist_ok=True)
+        dest.write_bytes(b"previous backup")
+
+        result = _write_backup_zip(conn, str(dest), lambda _: None)
+
+        assert result["ok"], result
+        with zipfile.ZipFile(dest) as zf:
+            assert "manifest.json" in zf.namelist()
+        assert sorted(os.listdir(dest.parent)) == ["backup.zip"]
     finally:
         conn.close()
 
