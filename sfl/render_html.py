@@ -3,6 +3,7 @@ export and the full-collection report. Deliberately a plain, light,
 print-friendly look, independent of the app's own dark/light theme choice,
 since these are meant to be read or printed outside the app."""
 import datetime
+import io
 import os
 from decimal import Decimal
 
@@ -130,18 +131,23 @@ def _render_notes_block(f: dict) -> str:
     )
 
 
+_PHOTO_BLOCK_OPEN = '<div class="photo-block"><h3>Photos</h3><div class="photo-grid">'
+_PHOTO_BLOCK_CLOSE = "</div></div>"
+
+
+def _render_embedded_photo_item(p: dict, data_uri) -> str:
+    cls = "photo-item primary" if p.get("is_primary") else "photo-item"
+    if data_uri:
+        return f'<div class="{cls}"><img src="{data_uri}" alt="Photo"></div>'
+    name = _esc_html(os.path.basename(p["filename"]))
+    return f'<div class="{cls} missing">{name}<br><span>Photo file missing</span></div>'
+
+
 def _render_photo_block_embedded(photos_with_data: list) -> str:
     if not photos_with_data:
         return ""
-    items = []
-    for p in photos_with_data:
-        cls = "photo-item primary" if p.get("is_primary") else "photo-item"
-        if p.get("data_uri"):
-            items.append(f'<div class="{cls}"><img src="{p["data_uri"]}" alt="Photo"></div>')
-        else:
-            name = _esc_html(os.path.basename(p["filename"]))
-            items.append(f'<div class="{cls} missing">{name}<br><span>Photo file missing</span></div>')
-    return f'<div class="photo-block"><h3>Photos</h3><div class="photo-grid">{"".join(items)}</div></div>'
+    items = "".join(_render_embedded_photo_item(p, p.get("data_uri")) for p in photos_with_data)
+    return f"{_PHOTO_BLOCK_OPEN}{items}{_PHOTO_BLOCK_CLOSE}"
 
 
 def _render_photo_block_relative(photos: list) -> str:
@@ -177,23 +183,34 @@ def _render_document_block(attachments: list) -> str:
     return f'<div class="document-block"><h3>Documents</h3><ul class="document-list">{items}</ul></div>'
 
 
-def _build_single_export_html(f: dict, photos_with_data: list, attachments: list) -> str:
+def _write_single_export_html(out, f: dict, photos: list, attachments: list, photo_data_uri) -> None:
     title = f"{f['log_number']} - {f['make']} {f['model']}"
-    body = (
-        _render_identity_block(f)
-        + _render_disposition_block(f)
-        + _render_notes_block(f)
-        + _render_photo_block_embedded(photos_with_data)
-        + _render_document_block(attachments)
-    )
-    return f"""<!DOCTYPE html>
+    out.write(f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{_esc_html(title)}</title>
 <style>{EXPORT_BASE_CSS}{PRINT_CSS}</style>
 </head><body>
 <div class="report">
-<div class="firearm-card">{body}</div>
+<div class="firearm-card">""")
+    out.write(_render_identity_block(f))
+    out.write(_render_disposition_block(f))
+    out.write(_render_notes_block(f))
+    if photos:
+        # One photo's data is read, encoded, and written before the next is
+        # read, so a firearm with many photos never holds them all at once.
+        out.write(_PHOTO_BLOCK_OPEN)
+        for p in photos:
+            out.write(_render_embedded_photo_item(p, photo_data_uri(p)))
+        out.write(_PHOTO_BLOCK_CLOSE)
+    out.write(_render_document_block(attachments))
+    out.write("""</div>
 </div>
-</body></html>"""
+</body></html>""")
+
+
+def _build_single_export_html(f: dict, photos_with_data: list, attachments: list) -> str:
+    out = io.StringIO()
+    _write_single_export_html(out, f, photos_with_data, attachments, lambda p: p.get("data_uri"))
+    return out.getvalue()
 
 
 def _build_full_report_html(firearms: list, photos_by_firearm: dict, attachments_by_firearm: dict) -> str:

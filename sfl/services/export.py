@@ -2,6 +2,7 @@
 backup zip (HTML plus original photos and documents), and the full
 collection export (report.html + data.csv + photos\\ + attachments\\)."""
 import datetime
+import io
 import os
 import zipfile
 
@@ -12,10 +13,10 @@ from sfl import storage
 from sfl.debug_log import describe_error
 from sfl.csv_export import _build_csv_text
 from sfl.db import _firearm_row_to_dict
-from sfl.render_html import _build_full_report_html, _build_single_export_html
+from sfl.render_html import _build_full_report_html, _write_single_export_html
 from sfl.services.attachments import _get_attachments
 from sfl.services.firearms import _get_firearm_row
-from sfl.services.photos import _get_photos, _photo_with_data
+from sfl.services.photos import _get_photos, _photo_data_uri
 from sfl.utils import copy_stream
 
 
@@ -27,9 +28,8 @@ def export_single_html(conn, window, log, firearm_id):
         if row is None:
             return {"ok": False, "error": "That firearm no longer exists."}
         f = _firearm_row_to_dict(row)
-        photos = [_photo_with_data(p) for p in _get_photos(conn, firearm_id)]
+        photos = _get_photos(conn, firearm_id)
         attachments = _get_attachments(conn, firearm_id)
-        html = _build_single_export_html(f, photos, attachments)
         default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']}.html")
         result = window.create_file_dialog(
             webview.FileDialog.SAVE, save_filename=default_name, file_types=("HTML Files (*.html)",)
@@ -42,7 +42,7 @@ def export_single_html(conn, window, log, firearm_id):
         if not path.lower().endswith(".html"):
             path += ".html"
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(html)
+            _write_single_export_html(fh, f, photos, attachments, _photo_data_uri)
         log(f"Exported single firearm HTML for {f['log_number']}")
         return {"ok": True, "path": path}
     except Exception as e:
@@ -65,7 +65,6 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
         f = _firearm_row_to_dict(row)
         photos = _get_photos(conn, firearm_id)
         attachments = _get_attachments(conn, firearm_id)
-        html = _build_single_export_html(f, [_photo_with_data(p) for p in photos], attachments)
         default_name = paths.sanitize_filename(f"{f['log_number']} {f['make']} {f['model']} backup.zip")
         result = window.create_file_dialog(
             webview.FileDialog.SAVE, save_filename=default_name, file_types=("ZIP Files (*.zip)",)
@@ -78,7 +77,10 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
         if not path.lower().endswith(".zip"):
             path += ".zip"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(f"{f['log_number']}.html", html)
+            with io.TextIOWrapper(
+                zf.open(f"{f['log_number']}.html", "w", force_zip64=True), encoding="utf-8", newline=""
+            ) as html_out:
+                _write_single_export_html(html_out, f, photos, attachments, _photo_data_uri)
             for p in photos:
                 full = paths._safe_photo_path(p["filename"])
                 if full and os.path.isfile(full):
