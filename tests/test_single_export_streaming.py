@@ -228,7 +228,7 @@ table.id-table td { padding:4px 0; font-size:13px; vertical-align:top; }
         <tr><th>Estimated Value</th><td>Not set</td></tr>
         <tr><th>Insured Value</th><td>Not set</td></tr>
         <tr><th>Storage Location</th><td>Not set</td></tr>
-        
+       \x20
       </table>
     </div>
     <div class="notes-block"><h3>Notes</h3><p>Line one<br>Line &lt;two&gt;</p></div><div class="photo-block"><h3>Photos</h3><div class="photo-grid"><div class="photo-item primary"><img src="data:image/jpeg;base64,AAA" alt="Photo"></div><div class="photo-item missing">missing.png<br><span>Photo file missing</span></div></div></div><div class="document-block"><h3>Documents</h3><ul class="document-list"><li>Receipt &lt;1&gt; <span class="doc-size">(1 KB)</span></li></ul></div></div>
