@@ -13,6 +13,7 @@ firearm HTML export, single firearm export zip, collection export): the dialog
 cannot enforce a file type, so a chosen name without the expected extension
 gets it added, and a name that already ends in it is left alone. The
 single firearm zip's save dialog suggests an export name, not a backup one.
+A failed backup or export leaves the file it would have replaced untouched.
 """
 
 import hashlib
@@ -355,6 +356,84 @@ def test_save_keeps_existing_extension_in_any_case(tmp_path, monkeypatch, action
         assert r["path"] == str(typed)
         assert typed.is_file()
         assert sorted(os.listdir(typed.parent)) == [typed.name]
+    finally:
+        conn.close()
+
+
+_EXPORT_ACTIONS = _SAVE_ACTIONS[1:]
+
+
+def _export_over_previous(tmp_path, conn, action, ext, log):
+    """Runs an export onto an existing file and returns (result, that file)."""
+    fid = conn.execute("SELECT id FROM firearms WHERE log_number='00001'").fetchone()["id"]
+    dest = tmp_path / "out" / ("export" + ext)
+    os.makedirs(dest.parent)
+    dest.write_bytes(b"previous export")
+    return action(conn, _DialogReturning(str(dest)), log, fid), dest
+
+
+@pytest.mark.parametrize("action, ext", _EXPORT_ACTIONS)
+def test_failed_mid_write_keeps_previous_export(tmp_path, monkeypatch, action, ext):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    reached = []
+
+    def failing_html(out, *args):
+        out.write("partial")
+        reached.append("html")
+        raise OSError("forced write failure")
+
+    def failing_reader(full_path):
+        reached.append("reader")
+        raise OSError("forced read failure")
+
+    if ext == ".html":
+        monkeypatch.setattr(export, "_write_single_export_html", failing_html)
+    else:
+        monkeypatch.setattr(storage.current(), "open_stored_reader", failing_reader)
+    try:
+        messages, log = _log_collector()
+        result, dest = _export_over_previous(tmp_path, conn, action, ext, log)
+
+        assert reached
+        assert result["ok"] is False
+        assert dest.read_bytes() == b"previous export"
+        assert os.listdir(dest.parent) == [dest.name]
+        assert any("failed" in m for m in messages)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("action, ext", _EXPORT_ACTIONS)
+def test_failed_final_move_keeps_previous_export(tmp_path, monkeypatch, action, ext):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+
+    def failing_replace(src, dst):
+        raise PermissionError("forced move failure")
+
+    monkeypatch.setattr(export.os, "replace", failing_replace)
+    try:
+        result, dest = _export_over_previous(tmp_path, conn, action, ext, lambda _: None)
+
+        assert result["ok"] is False
+        assert dest.read_bytes() == b"previous export"
+        assert os.listdir(dest.parent) == [dest.name]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("action, ext", _EXPORT_ACTIONS)
+def test_successful_export_replaces_previous_file(tmp_path, monkeypatch, action, ext):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        result, dest = _export_over_previous(tmp_path, conn, action, ext, lambda _: None)
+
+        assert result["ok"], result
+        if ext == ".zip":
+            with zipfile.ZipFile(dest) as zf:
+                assert zf.testzip() is None
+        else:
+            assert dest.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+        assert os.listdir(dest.parent) == [dest.name]
     finally:
         conn.close()
 
