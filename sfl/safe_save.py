@@ -13,8 +13,8 @@ def replace_when_complete(dest_path, log):
     save leaves any existing file at dest_path untouched."""
     folder = os.path.dirname(dest_path) or "."
     fd, temporary = tempfile.mkstemp(dir=folder, prefix=".SFL_Save_", suffix=".tmp")
-    os.close(fd)
     try:
+        os.close(fd)
         yield temporary
         os.replace(temporary, dest_path)
         temporary = None

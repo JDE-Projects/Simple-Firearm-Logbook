@@ -269,6 +269,30 @@ def test_failed_final_move_keeps_previous_backup(tmp_path, monkeypatch):
         conn.close()
 
 
+def test_failed_temporary_file_close_leaves_nothing_behind(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path, monkeypatch)
+    try:
+        dest = tmp_path / "out" / "backup.zip"
+        os.makedirs(dest.parent, exist_ok=True)
+        dest.write_bytes(b"previous backup")
+        real_close = os.close
+
+        def failing_close(fd):
+            monkeypatch.setattr(backup.os, "close", real_close)
+            real_close(fd)
+            raise OSError("forced close failure")
+
+        monkeypatch.setattr(backup.os, "close", failing_close)
+
+        result = _write_backup_zip(conn, str(dest), lambda _: None)
+
+        assert result["ok"] is False
+        assert dest.read_bytes() == b"previous backup"
+        assert sorted(os.listdir(dest.parent)) == ["backup.zip"]
+    finally:
+        conn.close()
+
+
 def test_successful_backup_replaces_previous_file(tmp_path, monkeypatch):
     conn, _, _ = _setup(tmp_path, monkeypatch)
     try:

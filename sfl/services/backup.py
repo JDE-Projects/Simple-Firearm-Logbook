@@ -7,7 +7,6 @@ import base64
 import datetime
 import json
 import os
-import tempfile
 import zipfile
 
 import webview
@@ -15,6 +14,7 @@ import webview
 from sfl import config, paths, platform_win, prefs, storage
 from sfl.debug_log import describe_error
 from sfl.db import connection_lock, resolve_connection
+from sfl.safe_save import replace_when_complete
 from sfl.services import auto_backup
 from sfl.utils import copy_stream
 
@@ -68,32 +68,19 @@ def _write_backup_zip(conn, dest_path, log):
     moved over dest_path only after the archive and its storage writer close
     without error, so a failed save leaves any existing file at dest_path
     untouched."""
-    temporary = None
     try:
-        folder = os.path.dirname(dest_path) or "."
-        fd, temporary = tempfile.mkstemp(dir=folder, prefix=".SFL_Backup_", suffix=".tmp")
-        os.close(fd)
-        outcome = _write_backup_archive(conn, temporary, log)
-        os.replace(temporary, dest_path)
-        temporary = None
+        with replace_when_complete(dest_path, log) as temporary:
+            outcome = _write_backup_archive(conn, temporary, log)
         log(f"Backup created: {outcome['counts']['firearms']} firearm(s), {len(outcome['missing'])} missing file(s)")
         return outcome
     except Exception as e:
         log(f"_write_backup_zip failed ({describe_error(e)})")
         return {"ok": False, "error": "Couldn't create the backup."}
-    finally:
-        if temporary is not None:
-            try:
-                os.remove(temporary)
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                log(f"Temporary backup file not removed ({describe_error(e)})")
 
 
 def _write_backup_archive(conn, archive_path, log):
     """Writes the backup archive to archive_path and returns the success
-    outcome. Raises on any failure, and _write_backup_zip removes the
+    outcome. Raises on any failure, and replace_when_complete removes the
     partial file."""
     with connection_lock():
         conn = resolve_connection(conn)
