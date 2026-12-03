@@ -41,6 +41,11 @@ export default async function photoStep(helpers) {
   }
 
   await waitFor("typeof api === 'function' && api() && typeof api().get_firearm === 'function'", 10000);
+  // The photos have no backup yet, so the first-backup cover hides the list
+  // until that backup finishes.
+  const backupCover = "document.getElementById('backupCloseOverlay').classList.contains('open')";
+  await waitFor(backupCover, 5000);
+  await waitFor(`!(${backupCover})`, 15000);
   await openFirearm(fixture.firearm_a_id, 5);
 
   // 1. Open the second photo from its thumbnail.

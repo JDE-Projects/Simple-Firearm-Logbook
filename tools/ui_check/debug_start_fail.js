@@ -7,6 +7,8 @@ export default async function debugStartFail(helpers) {
   const { evaluate, waitFor, click, check, screenshot, fixture } = helpers;
 
   await waitFor("typeof api === 'function' && api() && typeof api().set_debug === 'function'", 10000);
+  // Start-up fills in the header, so the menus settle only once it is done.
+  await waitFor("STATE.startupCheck !== 'pending'", 10000);
   check("the fixture placed the blocking junctions", fixture && fixture.junctions > 0, JSON.stringify(fixture));
 
   await click("#menu-settings");
