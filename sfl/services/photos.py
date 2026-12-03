@@ -19,6 +19,7 @@ from sfl.images import (
 )
 from sfl import storage
 from sfl.db import connection_lock, resolve_connection
+from sfl.safe_save import replace_when_complete
 
 IMAGE_FILE_TYPES = ("Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff)",)
 
@@ -408,7 +409,8 @@ def save_photo_copy(conn, window, log, photo_id):
             return {"ok": True, "cancelled": True}
         if ext and not os.path.splitext(path)[1]:
             path += ext
-        storage.current().export_file(full, path)
+        with replace_when_complete(path, log) as temporary:
+            storage.current().export_file(full, temporary)
         log(f"Saved a copy of photo {photo_id}")
         return {"ok": True, "path": path}
     except Exception as e:

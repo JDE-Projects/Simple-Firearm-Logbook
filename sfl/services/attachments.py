@@ -9,6 +9,7 @@ from sfl import config, paths
 from sfl import storage
 from sfl.db import connection_lock, resolve_connection
 from sfl.debug_log import describe_error
+from sfl.safe_save import replace_when_complete
 
 
 def _get_attachments(conn, firearm_id) -> list:
@@ -268,7 +269,8 @@ def save_attachment_copy(conn, window, log, attachment_id):
         # rather than forcing a doubled "notes.txt.pdf".
         if ext and not os.path.splitext(path)[1]:
             path += ext
-        storage.current().export_file(full, path)
+        with replace_when_complete(path, log) as temporary:
+            storage.current().export_file(full, temporary)
         log(f"Saved a copy of attachment {attachment_id}")
         return {"ok": True, "path": path}
     except Exception as e:

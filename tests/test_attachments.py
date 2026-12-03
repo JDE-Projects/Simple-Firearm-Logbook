@@ -19,7 +19,7 @@ import os
 import sqlite3
 
 import simple_firearm_logbook as app
-from sfl import paths
+from sfl import paths, storage
 from sfl.services import attachments
 
 
@@ -463,5 +463,35 @@ def test_save_attachment_copy_respects_a_user_chosen_extension(tmp_path, monkeyp
         assert r["path"] == str(target)
         assert target.exists()
         assert not (tmp_path / "saved" / "notes.txt.pdf").exists()
+    finally:
+        api.close_conn()
+
+
+def test_save_attachment_copy_failure_keeps_previous_file(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        fid = api.create_firearm("Glock", "19")["firearm_id"]
+        src = _make_file(tmp_path / "src" / "receipt.pdf", b"original-bytes")
+        attachment_id = api.add_attachments(fid, [src])["attachments"][0]["id"]
+
+        target = tmp_path / "saved" / "receipt.pdf"
+        os.makedirs(target.parent)
+        target.write_bytes(b"previous file")
+
+        class _StubWindow:
+            def create_file_dialog(self, *args, **kwargs):
+                return str(target)
+
+        def failing_copy(full_path, dest_path):
+            with open(dest_path, "wb") as out:
+                out.write(b"partial")
+            raise OSError("forced copy failure")
+
+        api._window = _StubWindow()
+        monkeypatch.setattr(storage.current(), "export_file", failing_copy)
+
+        assert api.save_attachment_copy(attachment_id)["ok"] is False
+        assert target.read_bytes() == b"previous file"
+        assert os.listdir(target.parent) == ["receipt.pdf"]
     finally:
         api.close_conn()
