@@ -209,6 +209,45 @@ def test_save_photo_copy_write_failure_returns_error_and_logs(tmp_path, monkeypa
         api.close_conn()
 
 
+def test_save_photo_copy_failure_keeps_previous_file(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        photo = _add_photos(api, api.create_firearm("Glock", "19")["firearm_id"])[0]
+        target = tmp_path / "saved" / "copy.jpg"
+        target.parent.mkdir()
+        target.write_bytes(b"previous file")
+        api._window = _StubWindow(str(target))
+
+        def failing_copy(full_path, dest_path):
+            with open(dest_path, "wb") as out:
+                out.write(b"partial")
+            raise OSError("forced copy failure")
+
+        monkeypatch.setattr(storage.current(), "export_file", failing_copy)
+
+        assert api.save_photo_copy(photo["id"])["ok"] is False
+        assert target.read_bytes() == b"previous file"
+        assert os.listdir(target.parent) == ["copy.jpg"]
+    finally:
+        api.close_conn()
+
+
+def test_save_photo_copy_replaces_previous_file(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        photo = _add_photos(api, api.create_firearm("Glock", "19")["firearm_id"])[0]
+        target = tmp_path / "saved" / "copy.jpg"
+        target.parent.mkdir()
+        target.write_bytes(b"previous file")
+        api._window = _StubWindow(str(target))
+
+        assert api.save_photo_copy(photo["id"])["ok"] is True
+        assert target.read_bytes() == (tmp_path / photo["filename"]).read_bytes()
+        assert os.listdir(target.parent) == ["copy.jpg"]
+    finally:
+        api.close_conn()
+
+
 def test_downloads_dir_falls_back_when_qt_lookup_fails(tmp_path, monkeypatch):
     downloads = tmp_path / "Downloads"
     downloads.mkdir()

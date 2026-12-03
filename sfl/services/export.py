@@ -1,11 +1,9 @@
 """Exports: a self-contained single-firearm HTML file, a single-firearm
 export zip (HTML plus original photos and documents), and the full
 collection export (report.html + data.csv + photos\\ + attachments\\)."""
-import contextlib
 import datetime
 import io
 import os
-import tempfile
 import zipfile
 
 import webview
@@ -16,32 +14,11 @@ from sfl.debug_log import describe_error
 from sfl.csv_export import _build_csv_text
 from sfl.db import _firearm_row_to_dict, connection_lock, resolve_connection
 from sfl.render_html import _build_full_report_html, _write_single_export_html
+from sfl.safe_save import replace_when_complete
 from sfl.services.attachments import _get_attachments
 from sfl.services.firearms import _get_firearm_row
 from sfl.services.photos import _get_photos, _photo_data_uri
 from sfl.utils import copy_stream
-
-
-@contextlib.contextmanager
-def _replace_when_complete(dest_path, log):
-    """Yields the path of a temporary file in dest_path's folder, and moves it
-    over dest_path only when the with block ends without an error. A failed
-    export leaves any existing file at dest_path untouched."""
-    folder = os.path.dirname(dest_path) or "."
-    fd, temporary = tempfile.mkstemp(dir=folder, prefix=".SFL_Export_", suffix=".tmp")
-    os.close(fd)
-    try:
-        yield temporary
-        os.replace(temporary, dest_path)
-        temporary = None
-    finally:
-        if temporary is not None:
-            try:
-                os.remove(temporary)
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                log(f"Temporary export file not removed ({describe_error(e)})")
 
 
 def export_single_html(conn, window, log, firearm_id):
@@ -67,7 +44,7 @@ def export_single_html(conn, window, log, firearm_id):
             return {"ok": True, "cancelled": True}
         if not path.lower().endswith(".html"):
             path += ".html"
-        with _replace_when_complete(path, log) as temporary, open(temporary, "w", encoding="utf-8") as fh:
+        with replace_when_complete(path, log) as temporary, open(temporary, "w", encoding="utf-8") as fh:
             _write_single_export_html(fh, f, photos, attachments, _photo_data_uri)
         log(f"Exported single firearm HTML for {f['log_number']}")
         return {"ok": True, "path": path}
@@ -104,7 +81,7 @@ def _export_single_backup_zip_internal(conn, window, log, firearm_id):
             return {"ok": True, "cancelled": True}
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        with _replace_when_complete(path, log) as temporary, \
+        with replace_when_complete(path, log) as temporary, \
                 zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
             with io.TextIOWrapper(
                 zf.open(f"{f['log_number']}.html", "w", force_zip64=True), encoding="utf-8", newline=""
@@ -182,7 +159,7 @@ def export_full(conn, window, log, photo_depth="primary"):
             return {"ok": True, "cancelled": True}
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        with _replace_when_complete(path, log) as temporary, \
+        with replace_when_complete(path, log) as temporary, \
                 zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("report.html", html)
             # BOM so Excel opens the CSV as UTF-8
