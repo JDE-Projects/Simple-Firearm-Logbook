@@ -137,4 +137,25 @@ export default async function extensionSeam(helpers) {
 
   const emptyLayout = await evaluate(`(() => { SFL.slots.searchRow.replaceChildren(); SFL.slots.toolbar.replaceChildren(); const box=el=>el.getBoundingClientRect(); const toolbar=box(document.querySelector('.toolbar')); const search=box($('searchInput')); const add=box(document.querySelector('.toolbar-right .btn.primary')); const filters=box(document.querySelector('.toolbar-filters')); const style=getComputedStyle(document.querySelector('.toolbar')); return {left:Math.abs(search.left-toolbar.left-parseFloat(style.paddingLeft)), right:Math.abs(toolbar.right-add.right-parseFloat(style.paddingRight)), below:filters.top >= Math.max(search.bottom, add.bottom)}; })()`);
   check('T18 an empty slot keeps the search and Add firearm at toolbar edges', emptyLayout.left <= 1 && emptyLayout.right <= 1 && emptyLayout.below, JSON.stringify(emptyLayout));
+
+  await evaluate("closeExtensionErrorModal(); $('ext-err-msg').replaceChildren(); delete dialogHooks.backups; true");
+  const noHook = await evaluate(`(async () => { $('backupsKeptValue').textContent = ''; const shown = await openBackupsModal().then(() => $('backupsModalScrim').classList.contains('open')); const result = {shown, filled: $('backupsKeptValue').textContent !== '', err: $('backups-err').textContent, extError: $('extErrModalScrim').classList.contains('open')}; closeBackupsModal(); return result; })()`);
+  check('T19 the Backups window fills in with no extension hook', noHook.shown && noHook.filled && noHook.err === '' && !noHook.extError, JSON.stringify(noHook));
+
+  const hookRuns = await evaluate(`(async () => {
+    window.backupsHookCalls = []; SFL.onDialog('backups', {open(context){ window.backupsHookCalls.push(context); }});
+    await openBackupsModal(); const onOpen = window.backupsHookCalls.length;
+    await refreshBackupsSummary(); const onRefresh = window.backupsHookCalls.length;
+    const bridge = api(); const original = bridge.get_backups_summary; bridge.get_backups_summary = () => Promise.resolve({ok:false, error:'summary read failed'});
+    try { await refreshBackupsSummary(); } finally { bridge.get_backups_summary = original; }
+    const result = {onOpen, onRefresh, afterFailedRead: window.backupsHookCalls.length, coreErr: $('backups-err').textContent, context: JSON.stringify(window.backupsHookCalls[0])};
+    closeBackupsModal(); return result; })()`);
+  check('T20 the backups hook runs on open, on refresh, and after a failed core read', hookRuns.onOpen === 1 && hookRuns.onRefresh === 2 && hookRuns.afterFailedRead === 3 && hookRuns.coreErr === 'summary read failed' && hookRuns.context === '{}', JSON.stringify(hookRuns));
+
+  const throwingHook = await evaluate(`(async () => {
+    delete dialogHooks.backups; SFL.onDialog('backups', {open(){ throw new Error('backups hook exploded'); }});
+    $('backupsKeptValue').textContent = ''; await openBackupsModal();
+    const result = {shown: $('backupsModalScrim').classList.contains('open'), filled: $('backupsKeptValue').textContent !== '', extError: $('extErrModalScrim').classList.contains('open') && $('ext-err-msg').textContent.includes('backups hook exploded')};
+    closeBackupsModal(); closeExtensionErrorModal(); $('ext-err-msg').replaceChildren(); delete dialogHooks.backups; return result; })()`);
+  check('T21 a throwing backups hook shows Extension problem and the window still fills in', throwingHook.shown && throwingHook.filled && throwingHook.extError, JSON.stringify(throwingHook));
 }
