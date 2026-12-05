@@ -1285,7 +1285,7 @@ window.SFL = {
     extensionBadges.push(fn);
   },
   onDialog(name, hooks){
-    if (!["firearmForm", "disposition", "markOwned", "deleteFirearm", "restore", "csvImport"].includes(name)) throw new Error('Unknown dialog "' + name + '".');
+    if (!["firearmForm", "disposition", "markOwned", "deleteFirearm", "restore", "csvImport", "backups"].includes(name)) throw new Error('Unknown dialog "' + name + '".');
     if (dialogHooks[name]) throw new Error('A dialog hook for "' + name + '" is already registered.');
     if (!hooks || typeof hooks !== "object" || ["open", "collect", "done"].some(key => hooks[key] !== undefined && typeof hooks[key] !== "function")) throw new Error("Dialog hooks must be functions.");
     dialogHooks[name] = hooks;
@@ -2761,6 +2761,12 @@ function setBackupsView(view){
 }
 async function refreshBackupsSummary(){
   if (!api()) return false;
+  const shown = await fillBackupsSummary();
+  // An extension's backups section refreshes with the window, even when the core's own read failed.
+  await openDialogHook("backups", {});
+  return shown;
+}
+async function fillBackupsSummary(){
   const errEl = $("backups-err");
   errEl.textContent = "";
   const r = await api().get_backups_summary();
