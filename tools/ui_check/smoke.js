@@ -24,6 +24,8 @@ export default async function smoke(helpers) {
   // backup runs behind the cover right after the page loads.
   await waitFor("!document.getElementById('backupCloseOverlay').classList.contains('open')", 30000);
   await click("#menu-help");
+  const aboutLabel = await evaluate("document.querySelector('[data-menu-item=\"about\"] > span:nth-child(2)').textContent");
+  check("Help menu labels the About item plainly", aboutLabel === "About", aboutLabel);
   await click('[data-menu-item="about"]');
   await waitFor("document.getElementById('aboutModalScrim').classList.contains('open')", 5000);
   const aboutVersion = await evaluate("document.getElementById('aboutVersion').textContent");
