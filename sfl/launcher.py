@@ -344,8 +344,10 @@ def run(description: AppDescription | None = None) -> None:
         elif prepared.outcome == "newer":
             platform_win._show_newer_schema_error(description.product_name, False)
         elif prepared.outcome == "upgrade_blocked":
+            failure_kind, detail = getattr(api, "_launch_backup_failure", None) or ("", "")
             platform_win._show_upgrade_blocked_error(
-                os.path.join(folder, config.BACKUPS_DIRNAME), description.product_name
+                os.path.join(folder, config.BACKUPS_DIRNAME), description.product_name,
+                failure_kind=failure_kind, detail=detail,
             )
         else:
             platform_win._show_database_unavailable_error(db_path, description.product_name)

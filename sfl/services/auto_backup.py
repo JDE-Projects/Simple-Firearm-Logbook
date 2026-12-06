@@ -1,11 +1,13 @@
 """Crash-safe automatic full-backup storage."""
 import base64
 import datetime
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
+import sqlite3
 import stat as stat_module
 import threading
 import time
@@ -44,6 +46,8 @@ class BackupResult:
     detail: str
     warnings: tuple[str, ...] = ()
     name: str = ""
+    failure_kind: str = ""
+    screen_detail: str = ""
 
 
 _extension_data_provider = None
@@ -189,9 +193,32 @@ def _plain_file(real_base, relative):
     return full_path, details
 
 
+def _table_exists(conn, table):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+def _backup_failure_info(error):
+    """Return the user-facing detail and failure kind without logging the detail."""
+    storage_error = isinstance(error, PermissionError)
+    if isinstance(error, OSError):
+        storage_error = storage_error or error.errno in {errno.EACCES, errno.EROFS, errno.ENOSPC}
+        storage_error = storage_error or getattr(error, "winerror", None) in {5, 19, 112}
+    if isinstance(error, sqlite3.Error):
+        code = getattr(error, "sqlite_errorcode", 0) or 0
+        storage_error = storage_error or (code & 0xFF) in {3, 8, 13}
+    screen_detail = describe_error(error)
+    if isinstance(error, sqlite3.Error) and str(error):
+        screen_detail = f"{screen_detail} ({error})"
+    return ("storage" if storage_error else "other"), screen_detail
+
+
 def _referenced_files(conn, data_folder, log):
     references = []
     for table, dirname in (("photos", config.PHOTOS_DIRNAME), ("attachments", config.ATTACHMENTS_DIRNAME)):
+        if table == "attachments" and not _table_exists(conn, table):
+            continue
         base = os.path.join(str(data_folder), dirname)
         try:
             real_base = os.path.realpath(base)
@@ -481,7 +508,8 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 storage.current().write_records_backup(conn, temporary)
                 counts = {"firearms": conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0],
                           "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
-                          "attachments": conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]}
+                          "attachments": (conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]
+                                          if _table_exists(conn, "attachments") else 0)}
             if time.monotonic() - started > launch_backup.BACKUP_TIME_LIMIT_S:
                 raise TimeoutError("backup time limit exceeded")
             key_marker = storage.current().backup_key_marker()
@@ -522,9 +550,10 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             return result
         except Exception as error:  # noqa: BLE001 - a backup failure must not escape
             detail = f"Automatic backup could not be saved ({describe_error(error)})"
+            failure_kind, screen_detail = _backup_failure_info(error)
             log(detail)
             record_problem(FAILED_BACKUP_MESSAGE, log)
-            return BackupResult(False, "failed", detail, tuple(warnings))
+            return BackupResult(False, "failed", detail, tuple(warnings), "", failure_kind, screen_detail)
 
 
 def _validate_list_payload(name, payload):

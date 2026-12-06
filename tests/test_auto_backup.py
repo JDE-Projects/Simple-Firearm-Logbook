@@ -1,7 +1,9 @@
 """Tests for the standalone automatic full-backup engine."""
 import datetime
+import errno
 import json
 import os
+import sqlite3
 
 import pytest
 
@@ -580,6 +582,67 @@ def test_1c_5_backup_result_reports_created_name(tmp_path):
         assert saved.name and (tmp_path / "backups" / saved.name).is_file()
     finally:
         conn.close()
+
+
+def test_backup_without_attachments_saves_photo_and_zero_attachment_count(tmp_path, v132_layout):
+    path, photo = v132_layout(tmp_path)
+    conn = sqlite3.connect(path)
+    try:
+        result = _save(conn, tmp_path, kind="automatic", force=True)
+        details = json.loads(
+            (tmp_path / "backups" / _payload(_lists(tmp_path / "backups")[0])["details"]["name"]).read_text()
+        )
+        assert result.ok
+        assert details["counts"] == {"firearms": 1, "photos": 1, "attachments": 0}
+        assert _payload(_lists(tmp_path / "backups")[0])["files"][0]["stored_filename"] == "photos/old.jpg"
+        assert photo.read_bytes() == b"v132-photo-bytes"
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (PermissionError(), "storage"),
+        (OSError(errno.ENOSPC, "full"), "storage"),
+        (OSError(0, "full", None, 112), "storage"),
+        (sqlite3.OperationalError("full"), "storage"),
+        (sqlite3.OperationalError("readonly"), "storage"),
+        (sqlite3.OperationalError("error"), "other"),
+        (sqlite3.OperationalError("cantopen"), "other"),
+        (ValueError("other"), "other"),
+    ],
+)
+def test_backup_failure_kind_classification(error, expected):
+    if isinstance(error, sqlite3.Error):
+        error.sqlite_errorcode = {
+            "full": sqlite3.SQLITE_FULL,
+            "readonly": sqlite3.SQLITE_READONLY | (1 << 8),
+            "error": sqlite3.SQLITE_ERROR,
+            "cantopen": sqlite3.SQLITE_CANTOPEN,
+        }[str(error)]
+
+    kind, _ = auto_backup._backup_failure_info(error)
+
+    assert kind == expected
+
+
+def test_backup_screen_detail_is_not_logged(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    marker = "PRIVACY_MARKER_7f3a"
+    messages = []
+    try:
+        monkeypatch.setattr(
+            auto_backup, "_referenced_files",
+            lambda *_args: (_ for _ in ()).throw(sqlite3.OperationalError(marker)),
+        )
+        result = auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, messages.append)
+    finally:
+        conn.close()
+
+    assert marker in result.screen_detail
+    assert marker not in result.detail
+    assert all(marker not in message for message in messages)
 
 
 # The fast per-file check in _referenced_files: a plain file is accepted with

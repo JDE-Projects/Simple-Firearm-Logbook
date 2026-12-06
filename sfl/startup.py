@@ -303,6 +303,7 @@ def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
                        schema_changes: bool | None = None) -> tuple[str | None, tuple[str, ...]]:
     """Take the launch backup. Returns the failure detail when a failed
     backup must block the schema upgrade (else None), and the notices."""
+    api._launch_backup_failure = None
     if schema_changes is None:
         schema_changes = _schema_changes(api, conn, schema_version, would_change)
     folder = os.path.dirname(db_path)
@@ -315,6 +316,7 @@ def _take_launch_backup(api, conn: sqlite3.Connection, db_path: str,
     if not backup.ok:
         api._log(f"Launch backup failed: {backup.detail}")
         if schema_changes:
+            api._launch_backup_failure = (backup.failure_kind, backup.screen_detail)
             return backup.detail, ()
         return None, (launch_backup_failed_notice(folder),)
     return None, _finish_launch_backup(api, folder, schema_version, existing_names, backup)

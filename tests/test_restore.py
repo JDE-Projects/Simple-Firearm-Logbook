@@ -1320,6 +1320,35 @@ def test_1c_automatic_stage_restores_records_and_both_file_types(tmp_path):
     assert (staging / "attachments" / "one.pdf").read_bytes() == b"document"
 
 
+def test_automatic_old_layout_backup_restores_without_attachment_count_error(tmp_path, v132_layout, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    path, photo = v132_layout(source)
+    conn = sqlite3.connect(path)
+    try:
+        saved = auto_backup.create_backup(conn, str(source), config.SCHEMA_VERSION, lambda _: None)
+    finally:
+        conn.close()
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(paths, "app_dir", lambda: str(live))
+    staging = live / ".sfl_zip_restore_stage-a1b2c3d4"
+    messages, log = _log_collector()
+
+    preview = restore_mod.stage_automatic_backup(str(source), saved.name, str(staging), log, config.SCHEMA_VERSION)
+    result = restore_commit(str(staging), log)
+
+    assert preview["ok"]
+    assert result == {"ok": True, "counts": {"firearms": 1, "photos": 1, "attachments": 0}}
+    restored = sqlite3.connect(live / config.DB_FILENAME)
+    try:
+        assert restored.execute("SELECT make, model FROM firearms").fetchone() == ("Old", "Layout")
+    finally:
+        restored.close()
+    assert (live / "photos" / "old.jpg").read_bytes() == photo.read_bytes()
+    assert not any("couldn't read counts" in message for message in messages)
+
+
 def test_stage_automatic_backup_holds_backup_lock(tmp_path, monkeypatch):
     source, conn, saved = _automatic_backup(tmp_path)
     try:

@@ -97,7 +97,7 @@ def check_backup_connection(conn: sqlite3.Connection, schema_version: int) -> Ba
     if version > schema_version:
         return BackupCheck(True, True, "newer schema passed integrity check")
     tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    missing = {"firearms", "photos", "attachments", "counters"} - tables
+    missing = {"firearms", "photos", "counters"} - tables
     if missing:
         return BackupCheck(False, False, f"missing table {sorted(missing)[0]}")
     if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
