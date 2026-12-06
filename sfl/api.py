@@ -4,6 +4,7 @@ service function in sfl.services.*, passing that state through as explicit
 arguments. Methods return JSON-able dicts; the UI awaits."""
 import json
 import os
+import queue
 import sqlite3
 import threading
 import urllib.parse
@@ -65,6 +66,8 @@ class Api:
         self._conn = None
         self._debug_warning_lock = threading.Lock()
         self._debug_warnings = []
+        self._debug_warning_queue = queue.Queue()
+        self._debug_warning_worker = None
         self._launch_notices = []
         self._page_loaded = False
         self._debug_log = DebugLog(
@@ -91,20 +94,19 @@ class Api:
             window = self._window
             if window is None:
                 return
-            warnings = self._debug_warnings
+            for message in self._debug_warnings:
+                self._queue_debug_warning(window, message)
             self._debug_warnings = []
             notices = self._launch_notices
             self._launch_notices = []
-        for message in warnings:
-            self._show_debug_warning(window, message)
         if notices:
             self._show_launch_notice(window, " ".join(notices))
 
     def _show_debug_warning(self, window, message):
         # Send the log's real state with the warning, so a log that turned
         # itself off also turns the switch off.
-        on = self._debug_log.is_enabled()
         try:
+            on = self._debug_log.is_enabled()
             window.evaluate_js(f"showDebugWarning({json.dumps(message)}, {json.dumps(on)});")
         except Exception:  # noqa: BLE001, S110 - warning display is best effort.
             pass
@@ -115,7 +117,29 @@ class Api:
             if window is None or not self._page_loaded:
                 self._debug_warnings.append(message)
                 return
-        self._show_debug_warning(window, message)
+            self._queue_debug_warning(window, message)
+
+    def _queue_debug_warning(self, window, message):
+        # Warnings are shown by one worker thread, never by the thread that
+        # logged them. evaluate_js waits for the window's thread, and a logger
+        # may hold BACKUP_LOCK while the window's thread waits for that same
+        # lock in the close handler; showing the warning inline would leave
+        # both waiting forever. One worker keeps warnings in order.
+        # Callers hold _debug_warning_lock, so only one worker is started.
+        self._debug_warning_queue.put((window, message))
+        if self._debug_warning_worker is None:
+            self._debug_warning_worker = threading.Thread(
+                target=self._run_debug_warning_worker, name="debug-warning-display", daemon=True
+            )
+            self._debug_warning_worker.start()
+
+    def _run_debug_warning_worker(self):
+        while True:
+            window, message = self._debug_warning_queue.get()
+            try:
+                self._show_debug_warning(window, message)
+            finally:
+                self._debug_warning_queue.task_done()
 
     def _show_launch_notice(self, window, message):
         try:
