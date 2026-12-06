@@ -37,6 +37,10 @@ FAILED_BACKUP_MESSAGE = "The last automatic backup couldn't be saved. The app wi
 CLEANUP_PROBLEM_MESSAGE = "Old automatic backups couldn't be cleaned up, so they may be using extra space."
 DELETE_PROBLEM_MESSAGE = "Some automatic backups couldn't be deleted."
 DELETE_ERROR = "Some automatic backups couldn't be deleted. The app will try again during its next cleanup."
+DEEP_CHECK_TIME_LIMIT_S = 60
+DEEP_CHECK_BYTE_LIMIT = 4 * 1024**3
+DEEP_CHECK_PROGRESS_NAME = "deep-check.json"
+_ONLINE_ONLY_ATTRIBUTES = 0x1000 | 0x40000 | 0x400000
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,18 @@ class BackupResult:
     name: str = ""
     failure_kind: str = ""
     screen_detail: str = ""
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    status: str
+    name: str = ""
+    detail: str = ""
+    damaged: tuple[str, ...] = ()
+    unreachable: tuple[str, ...] = ()
+    not_checked: tuple[str, ...] = ()
+    cancelled: bool = False
+    pass_complete: bool = False
 
 
 _extension_data_provider = None
@@ -158,6 +174,327 @@ def _hash_path(path):
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _online_only(details):
+    """Whether Windows says a file must be fetched before it can be read."""
+    return bool(getattr(details, "st_file_attributes", 0) & _ONLINE_ONLY_ATTRIBUTES)
+
+
+def _verification_result(name, detail, damaged=(), unreachable=(), not_checked=(), **kwargs):
+    status = "damaged" if damaged else "unreachable" if unreachable else "good"
+    return VerifyResult(status, name, detail, tuple(damaged), tuple(unreachable),
+                        tuple(not_checked), **kwargs)
+
+
+def _read_verified_list(folder, name):
+    payload = _read_list(os.path.join(folder, _list_name(name)))
+    _validate_list_payload(name, payload)
+    return payload
+
+
+def _list_timestamp(name, payload=None):
+    if payload is not None:
+        try:
+            created = datetime.datetime.fromisoformat(payload["created_at"])
+            if created.tzinfo is not None:
+                return created.timestamp()
+        except (KeyError, TypeError, ValueError):
+            pass
+    stamp = name.removeprefix("SFL_Auto_").rsplit("-", 1)[0]
+    return datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S").astimezone().timestamp()
+
+
+def newest_backup_name(data_folder, log):
+    """Return the newest committed backup name, including unreadable lists."""
+    folder = _folder(data_folder)
+    candidates = []
+    try:
+        names = os.listdir(folder) if os.path.isdir(folder) else []
+    except OSError as error:
+        log(f"Automatic backup lists could not be scanned ({describe_error(error)})")
+        return None
+    for list_name in names:
+        if not LIST_FILENAME_RE.fullmatch(list_name):
+            continue
+        name = os.path.splitext(list_name)[0] + ".db"
+        try:
+            candidates.append((_list_timestamp(name, _read_verified_list(folder, name)), name))
+        except Exception as error:  # noqa: BLE001 - unreadable lists still count
+            log(f"Automatic backup list could not be read ({describe_error(error)})")
+            try:
+                candidates.append((_list_timestamp(name), name))
+            except ValueError:
+                log("Automatic backup list name has an invalid timestamp")
+    return max(candidates, default=(None, None))[1]
+
+
+def quick_check(data_folder, name, schema_version, log, check_records=True):
+    """Check backup structure only, never raising.
+
+    File details cannot expose unreadable sectors or antivirus blocks while a
+    file is read; only deep_check finds those failures.
+    """
+    with BACKUP_LOCK:
+        folder = _folder(data_folder)
+        try:
+            payload = _read_verified_list(folder, name)
+        except OSError as error:
+            if isinstance(error, FileNotFoundError):
+                return _verification_result(name, "backup list is missing", damaged=("list",))
+            return _verification_result(name, "backup list is unreachable", unreachable=("list",))
+        except Exception:  # noqa: BLE001 - a check result must never escape
+            return _verification_result(name, "backup list is damaged", damaged=("list",))
+        try:
+            current_key_marker = storage.current().backup_key_marker()
+        except OSError:
+            return _verification_result(name, "backup key could not be checked", unreachable=("list",))
+        except Exception:  # noqa: BLE001 - a check result must never escape
+            return _verification_result(name, "backup key could not be checked", damaged=("list",))
+        if payload["key_marker"] != current_key_marker:
+            return VerifyResult("other_key", name, "backup was made with a different key")
+        details = payload["details"]
+        details_path = os.path.join(folder, details["name"])
+        try:
+            details_stat = os.stat(details_path)
+            if not stat_module.S_ISREG(details_stat.st_mode) or details_stat.st_size != details["size"]:
+                return _verification_result(name, "backup details have the wrong size", damaged=("details",))
+            decoded = json.loads(storage.current().read_backup_details(details_path, payload["key_marker"]).decode("utf-8"))
+            if not isinstance(decoded, dict) or "counts" not in decoded:
+                return _verification_result(name, "backup details are damaged", damaged=("details",))
+        except FileNotFoundError:
+            return _verification_result(name, "backup details are missing", damaged=("details",))
+        except OSError:
+            return _verification_result(name, "backup details are unreachable", unreachable=("details",))
+        except Exception:  # noqa: BLE001 - a check result must never escape
+            return _verification_result(name, "backup details are damaged", damaged=("details",))
+        if check_records:
+            records_path = os.path.join(folder, name)
+            try:
+                expected = payload["records"]["file_sha256"]
+                if _hash_path(records_path) != expected and _hash_path(records_path) != expected:
+                    return _verification_result(name, "backup records are damaged", damaged=("records",))
+                with _open_records_backup(records_path, payload["key_marker"]) as conn:
+                    if not launch_backup.check_backup_connection(conn, schema_version).ok:
+                        return _verification_result(name, "backup records are damaged", damaged=("records",))
+            except FileNotFoundError:
+                return _verification_result(name, "backup records are missing", damaged=("records",))
+            except OSError:
+                return _verification_result(name, "backup records are unreachable", unreachable=("records",))
+            except Exception:  # noqa: BLE001 - a check result must never escape
+                return _verification_result(name, "backup records are damaged", damaged=("records",))
+        damaged, unreachable, seen = [], [], set()
+        for entry in payload["files"]:
+            object_name = entry["object"]
+            if object_name in seen:
+                continue
+            seen.add(object_name)
+            try:
+                object_stat = os.stat(os.path.join(folder, object_name.replace("/", os.sep)))
+                if not stat_module.S_ISREG(object_stat.st_mode) or object_stat.st_size != entry["size"]:
+                    damaged.append(object_name)
+            except FileNotFoundError:
+                damaged.append(object_name)
+            except OSError:
+                unreachable.append(object_name)
+        return _verification_result(name, "backup structure checked", damaged, unreachable)
+
+
+def _progress_path(folder):
+    return os.path.join(folder, DEEP_CHECK_PROGRESS_NAME)
+
+
+def _load_deep_progress(folder):
+    try:
+        with open(_progress_path(folder), encoding="utf-8") as reader:
+            progress = json.load(reader)
+        if (progress.get("format") != 1 or not isinstance(progress.get("queue"), list)
+                or not isinstance(progress.get("visited"), list)
+                or not all(isinstance(item, str) for item in progress["queue"] + progress["visited"])):
+            raise ValueError("invalid deep-check progress")
+        return progress["queue"], progress["visited"]
+    except Exception:  # noqa: BLE001 - a new pass replaces unusable progress
+        return [], []
+
+
+def _save_deep_progress(folder, queue, visited):
+    temporary = _progress_path(folder) + ".tmp"
+    with open(temporary, "w", encoding="utf-8", newline="\n") as writer:
+        json.dump({"format": 1, "queue": queue, "visited": visited}, writer, sort_keys=True)
+        writer.flush()
+        os.fsync(writer.fileno())
+    os.replace(temporary, _progress_path(folder))
+
+
+def _deep_hash(path, cancel):
+    digest, read = hashlib.sha256(), 0
+    with open(path, "rb") as source:
+        while chunk := source.read(1024 * 1024):
+            if cancel is not None and cancel.is_set():
+                return None, read, True
+            digest.update(chunk)
+            read += len(chunk)
+    return digest.hexdigest(), read, False
+
+
+def _deep_listed_files(payload):
+    """Return distinct listed object names and their expected sizes."""
+    return {entry["object"]: entry["size"] for entry in payload["files"]}
+
+
+def _deep_accept(folder, name, object_name, before):
+    """Confirm a read object remains listed and unchanged under BACKUP_LOCK.
+
+    "gone" means the backup itself was deleted while the object was read;
+    "missing" means the object vanished while the backup still lists it.
+    """
+    with BACKUP_LOCK:
+        try:
+            payload = _read_verified_list(folder, name)
+        except FileNotFoundError:
+            return "gone", {}
+        listed = _deep_listed_files(payload)
+        if object_name not in listed:
+            return "removed", listed
+        try:
+            after = os.stat(os.path.join(folder, object_name.replace("/", os.sep)))
+        except FileNotFoundError:
+            return "missing", listed
+        if (after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns
+                or after.st_size != listed[object_name]):
+            return "changed", listed
+        return "accepted", listed
+
+
+def deep_check(data_folder, name, log, cancel=None, time_limit=DEEP_CHECK_TIME_LIMIT_S,
+               byte_limit=DEEP_CHECK_BYTE_LIMIT, clock=time.monotonic):
+    """Read stored objects over resumable passes, never raising.
+
+    A pass completes after each queued object has been visited once, including
+    unreachable and online-only objects. Its saved queue then resets, so the
+    following call rebuilds a fresh pass from the current backup list.
+    """
+    folder, started, bytes_read = _folder(data_folder), clock(), 0
+    damaged, unreachable, not_checked = [], [], []
+    try:
+        with BACKUP_LOCK:
+            payload = _read_verified_list(folder, name)
+            listed = _deep_listed_files(payload)
+            queue, visited = _load_deep_progress(folder)
+            queue = [item for item in queue if item in listed]
+            visited = [item for item in visited if item in listed]
+            if not queue:
+                queue, visited = sorted(listed), []
+            else:
+                queue.extend(item for item in sorted(listed) if item not in queue)
+    except Exception:  # noqa: BLE001 - an unreadable list cannot be trusted
+        return _verification_result(name, "backup list is damaged", damaged=("list",))
+
+    def finish(object_name, to_back=False):
+        item = queue.pop(0)
+        if to_back:
+            queue.append(item)
+        if object_name not in visited:
+            visited.append(object_name)
+
+    def save_progress():
+        try:
+            _save_deep_progress(folder, queue, visited)
+        except OSError as error:
+            # The progress file is disposable: losing it only restarts the pass.
+            log(f"Automatic backup deep-check progress could not be saved ({describe_error(error)})")
+
+    stopped = False
+    try:
+        while queue and not all(item in visited for item in queue):
+            if clock() - started >= time_limit or bytes_read >= byte_limit:
+                break
+            object_name = queue[0]
+            path = os.path.join(folder, object_name.replace("/", os.sep))
+            if object_name not in listed:
+                queue.pop(0)
+                continue
+            try:
+                before = os.stat(path)
+            except FileNotFoundError:
+                damaged.append(object_name)
+                finish(object_name)
+                continue
+            except OSError:
+                unreachable.append(object_name)
+                finish(object_name, to_back=True)
+                continue
+            if not stat_module.S_ISREG(before.st_mode) or before.st_size != listed[object_name]:
+                damaged.append(object_name)
+                finish(object_name)
+                continue
+            if _online_only(before):
+                not_checked.append(object_name)
+                finish(object_name, to_back=True)
+                continue
+            expected = os.path.basename(object_name).split(".", 1)[0]
+            verdict = "damaged"
+            # A mismatch is read a second time before it counts as damage.
+            for _attempt in range(2):
+                try:
+                    digest, read, cancelled = _deep_hash(path, cancel)
+                except FileNotFoundError:
+                    verdict = "missing"
+                    break
+                except OSError:
+                    verdict = "unreachable"
+                    break
+                bytes_read += read
+                if cancelled:
+                    save_progress()
+                    return _verification_result(name, "deep check cancelled", damaged, unreachable,
+                                                not_checked, cancelled=True)
+                try:
+                    accepted, current = _deep_accept(folder, name, object_name, before)
+                except OSError:
+                    verdict = "unreachable"
+                    break
+                except Exception:  # noqa: BLE001 - a list that stops validating is damage
+                    verdict = "list_damaged"
+                    break
+                if accepted != "accepted":
+                    verdict = accepted
+                    listed = current or listed
+                    break
+                listed = current
+                if digest == expected:
+                    verdict = "good"
+                    break
+            if verdict == "good":
+                finish(object_name)
+            elif verdict in {"damaged", "missing"}:
+                damaged.append(object_name)
+                finish(object_name)
+            elif verdict == "unreachable":
+                unreachable.append(object_name)
+                finish(object_name, to_back=True)
+            elif verdict == "removed":
+                queue.pop(0)
+            elif verdict == "changed":
+                continue
+            elif verdict == "gone":
+                # The backup was deleted mid-check: not damage, just stop.
+                stopped = True
+                break
+            else:
+                damaged.append("list")
+                stopped = True
+                break
+    except Exception as error:  # noqa: BLE001 - the deep check must never raise
+        log(f"Automatic backup deep check stopped ({describe_error(error)})")
+        save_progress()
+        return _verification_result(name, "deep check stopped", damaged, unreachable, not_checked)
+    complete = not stopped and (not queue or all(item in visited for item in queue))
+    if complete:
+        queue, visited = [], []
+    save_progress()
+    return _verification_result(name, "backup deep check complete" if complete else "backup deep check paused",
+                                damaged, unreachable, not_checked, pass_complete=complete)
 
 
 def _snapshot_hash(conn):
@@ -271,6 +608,7 @@ def _clear_leftovers(folder, log):
         for name in os.listdir(directory):
             if TMP_FILENAME_RE.fullmatch(name):
                 _remove(os.path.join(directory, name), log, warnings)
+    _remove(_progress_path(folder) + ".tmp", log, warnings)
     for name in os.listdir(folder):
         if BACKUP_FILENAME_RE.fullmatch(name) and not os.path.exists(os.path.join(folder, _list_name(name))):
             _remove(os.path.join(folder, name), log, warnings)
@@ -538,6 +876,12 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             temporary_list = os.path.join(folder, _list_name(name) + ".tmp")
             _write_list(temporary_list, payload)
             os.replace(temporary_list, os.path.join(folder, _list_name(name)))
+            verified = quick_check(data_folder, name, schema_version, log, check_records=False)
+            if verified.status != "good":
+                detail = f"Automatic backup verification failed ({verified.detail})"
+                log(detail)
+                record_problem(FAILED_BACKUP_MESSAGE, log)
+                return BackupResult(False, "failed", detail, tuple(warnings), name, "verify", verified.detail)
             cleanup_result = cleanup(data_folder, log, set(protected) | {name})
             warnings += list(cleanup_result.warnings)
             if cleanup_result.status != "cleaned" and cleanup_result.detail not in warnings:
@@ -672,7 +1016,7 @@ def _cleanup_locked(data_folder, log, protected):
                 except Exception as error:  # noqa: BLE001 - an unreadable list blocks cleanup
                     detail = f"Automatic backup cleanup skipped: list could not be read ({describe_error(error)})"
                     log(detail)
-                    return BackupResult(True, "cleanup_skipped", detail, (detail,))
+                    return BackupResult(True, "cleanup_skipped", detail, (detail,), failure_kind="damaged_list")
         now = datetime.datetime.now().astimezone()
         keep = select_kept([(name, payload["created_at"]) for name, payload in lists], now, protected)
         for name, _ in lists:
@@ -747,6 +1091,7 @@ def delete_all(data_folder, log):
                 BACKUP_FILENAME_RE.fullmatch(name) or DETAILS_FILENAME_RE.fullmatch(name)
                 or TMP_FILENAME_RE.fullmatch(name) or launch_backup.BACKUP_FILENAME_RE.fullmatch(name)
                 or launch_backup.BACKUP_TMP_FILENAME_RE.fullmatch(name)
+                or name in {DEEP_CHECK_PROGRESS_NAME, DEEP_CHECK_PROGRESS_NAME + ".tmp"}
             ), remainder)
             add_matches(files, lambda name: bool(OBJECT_FILENAME_RE.fullmatch(name) or TMP_FILENAME_RE.fullmatch(name)), remainder)
             if os.path.isdir(list_temporary):
