@@ -7,7 +7,7 @@ import msvcrt
 
 import pytest
 
-from sfl import config, launcher, platform_win, startup
+from sfl import config, db, launcher, platform_win, startup
 from sfl.db import open_db
 from sfl.services import auto_backup, launch_restore, zip_restore_recovery
 
@@ -475,6 +475,78 @@ def test_schema_change_takes_before_upgrade_backup_at_launch(tmp_path):
     assert len(_backups(tmp_path)) == 1
     assert result.first_backup_pending is False
     result.conn.close()
+
+
+def test_v132_layout_upgrades_after_a_checked_before_upgrade_backup(tmp_path, v132_layout):
+    path, photo = v132_layout(tmp_path)
+
+    _, result = _prepare(path)
+
+    assert result.outcome == "ready"
+    names = _backups(tmp_path)
+    assert len(names) == 1
+    assert auto_backup.check_backup_set(str(tmp_path), names[0], config.SCHEMA_VERSION).ok
+    tables = {row[0] for row in result.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"firearms", "photos", "attachments", "counters"}.issubset(tables)
+    assert {column for _, column, _ in db.ENSURE_COLUMNS}.issubset(
+        {row[1] for row in result.conn.execute("PRAGMA table_info(firearms)")}
+    )
+    assert tuple(result.conn.execute("SELECT make, model FROM firearms").fetchone()) == ("Old", "Layout")
+    assert photo.read_bytes() == b"v132-photo-bytes"
+    result.conn.close()
+
+
+def test_current_tables_missing_ensure_columns_upgrade_with_backup(tmp_path, v132_layout):
+    path, photo = v132_layout(tmp_path)
+    conn = sqlite3.connect(path)
+    conn.execute("""
+        CREATE TABLE attachments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            firearm_id INTEGER NOT NULL REFERENCES firearms(id), filename TEXT NOT NULL,
+            label TEXT NOT NULL, seq INTEGER NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute(f"PRAGMA user_version = {config.SCHEMA_VERSION}")
+    conn.commit()
+    conn.close()
+
+    _, result = _prepare(path)
+
+    assert result.outcome == "ready"
+    assert len(_backups(tmp_path)) == 1
+    assert {column for _, column, _ in db.ENSURE_COLUMNS}.issubset(
+        {row[1] for row in result.conn.execute("PRAGMA table_info(firearms)")}
+    )
+    assert tuple(result.conn.execute("SELECT make, model FROM firearms").fetchone()) == ("Old", "Layout")
+    assert photo.read_bytes() == b"v132-photo-bytes"
+    result.conn.close()
+
+
+def test_schema_would_change_for_v132_layout(tmp_path, v132_layout):
+    path, _ = v132_layout(tmp_path)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        assert db.schema_would_change(conn, config.SCHEMA_VERSION) is True
+    finally:
+        conn.close()
+
+
+def test_blocked_launch_backup_keeps_return_shape_and_screen_detail_private(tmp_path, monkeypatch):
+    path = tmp_path / config.DB_FILENAME
+    conn = open_db(str(path))
+    api = FakeApi()
+    marker = "PRIVACY_MARKER_7f3a"
+    backup = auto_backup.BackupResult(False, "failed", "log-safe", (), "", "other", marker)
+    monkeypatch.setattr(startup.auto_backup, "create_backup", lambda *_args, **_kwargs: backup)
+    try:
+        returned = startup._take_launch_backup(api, conn, str(path), config.SCHEMA_VERSION, schema_changes=True)
+    finally:
+        conn.close()
+
+    assert returned == ("log-safe", ())
+    assert api._launch_backup_failure == ("other", marker)
+    assert all(marker not in message for message in api.messages)
 
 
 def test_existing_backup_keeps_normal_launch_backup(tmp_path):

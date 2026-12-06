@@ -211,7 +211,7 @@ def test_run_reports_non_ready_database_outcome(monkeypatch, tmp_path, outcome, 
     monkeypatch.setattr(launcher.platform_win, "_acquire_single_instance", lambda name: True)
     monkeypatch.setattr(launcher.platform_win, "_writable_check", lambda folder: True)
     monkeypatch.setattr(launcher.platform_win, "_acquire_folder_lock", lambda folder: True)
-    monkeypatch.setattr(launcher.platform_win, message_name, lambda *args: calls.append(args))
+    monkeypatch.setattr(launcher.platform_win, message_name, lambda *args, **_kwargs: calls.append(args))
 
     with pytest.raises(SystemExit) as exited:
         launcher.run(description)
@@ -231,6 +231,47 @@ def test_run_reports_non_ready_database_outcome(monkeypatch, tmp_path, outcome, 
         assert calls == [(str(tmp_path), *message_args)]
     else:
         assert calls == [message_args]
+
+
+def test_upgrade_blocked_passes_screen_failure_details(monkeypatch, tmp_path):
+    calls = []
+
+    def prepare_database(api, *_args):
+        api._launch_backup_failure = ("other", "screen detail")
+        return startup.PreparedDatabase("upgrade_blocked", None, "log-safe")
+
+    description = launcher.AppDescription(
+        "Embedding Logbook", "Example.EmbeddingLogbook", "Example_EmbeddingLogbook", "1.0.0",
+        "example-owner", "example-repo", "https://example.invalid/update", prepare_database=prepare_database,
+    )
+    monkeypatch.setattr(launcher, "app_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher.platform_win, "_acquire_single_instance", lambda _name: True)
+    monkeypatch.setattr(launcher.platform_win, "_writable_check", lambda _folder: True)
+    monkeypatch.setattr(launcher.platform_win, "_acquire_folder_lock", lambda _folder: True)
+    monkeypatch.setattr(launcher.platform_win, "_show_upgrade_blocked_error", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    with pytest.raises(SystemExit):
+        launcher.run(description)
+
+    assert calls == [(
+        (os.path.join(str(tmp_path), config.BACKUPS_DIRNAME), "Embedding Logbook"),
+        {"failure_kind": "other", "detail": "screen detail"},
+    )]
+
+
+@pytest.mark.parametrize(
+    ("kind", "detail", "includes", "excludes"),
+    [
+        ("storage", "disk full", ("read-only", "free space", "Details: disk full"), ("unexpected problem",)),
+        ("other", "unexpected", ("unexpected problem", "Details: unexpected"), ("read-only", "free space")),
+        ("other", "", ("unexpected problem",), ("Details:",)),
+    ],
+)
+def test_upgrade_blocked_message_wording(kind, detail, includes, excludes):
+    message = launcher.platform_win._upgrade_blocked_message("C:/data/backups", "Example", kind, detail)
+
+    assert all(text in message for text in includes)
+    assert all(text not in message for text in excludes)
 
 
 def test_run_shows_prepared_message_instead_of_outcome_box(monkeypatch, tmp_path):

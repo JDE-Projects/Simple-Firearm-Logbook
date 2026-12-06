@@ -428,7 +428,10 @@ def restore_commit(staging_dir, log, protected_backups=()):
             counts = {
                 "firearms": conn.execute("SELECT COUNT(*) FROM firearms").fetchone()[0],
                 "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
-                "attachments": conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0],
+                "attachments": (conn.execute("SELECT COUNT(*) FROM attachments").fetchone()[0]
+                                if conn.execute(
+                                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachments'"
+                                ).fetchone() is not None else 0),
             }
         finally:
             conn.close()

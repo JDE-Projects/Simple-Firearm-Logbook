@@ -1,6 +1,8 @@
 """Tests for checked, launch-time SQLite backups."""
 import sqlite3
 
+import pytest
+
 from sfl import config, db, startup
 from sfl.services import auto_backup, launch_backup
 
@@ -65,6 +67,26 @@ def test_check_backup_rejects_missing_table(tmp_path):
 
     assert checked.ok is False
     assert "missing table" in checked.detail
+
+
+def test_check_backup_accepts_v132_layout(tmp_path, v132_layout):
+    path, _ = v132_layout(tmp_path)
+
+    assert launch_backup.check_backup(str(path), config.SCHEMA_VERSION).ok
+
+
+@pytest.mark.parametrize("missing", ["firearms", "photos", "counters"])
+def test_check_backup_names_each_required_missing_table(tmp_path, v132_layout, missing):
+    path, _ = v132_layout(tmp_path)
+    conn = sqlite3.connect(path)
+    conn.execute(f"DROP TABLE {missing}")
+    conn.commit()
+    conn.close()
+
+    checked = launch_backup.check_backup(str(path), config.SCHEMA_VERSION)
+
+    assert not checked.ok
+    assert checked.detail == f"missing table {missing}"
 
 
 def test_check_backup_rejects_broken_record_link(tmp_path):
