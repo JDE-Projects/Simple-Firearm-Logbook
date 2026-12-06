@@ -1,6 +1,7 @@
 """Tests for configurable package startup."""
 import os
 import sys
+import threading
 
 import pytest
 
@@ -62,6 +63,99 @@ def test_run_turns_off_qt_shader_disk_cache_unless_already_set(monkeypatch, befo
         launcher.run()
 
     assert seen == [after]
+
+
+def test_page_load_starts_launch_check_only_when_needed(monkeypatch, tmp_path):
+    starts = []
+
+    class Thread:
+        def __init__(self, target=None, args=(), name=None, **_kwargs):
+            self.target, self.args, self.name = target, args, name
+
+        def start(self):
+            starts.append(self.name)
+
+    class Api:
+        def __init__(self, saved):
+            self._launch_backup_saved = saved
+
+        def flush_debug_warnings(self):
+            pass
+
+    class Prepared:
+        def __init__(self, pending):
+            self.first_backup_pending = pending
+
+    monkeypatch.setattr(launcher.threading, "Thread", Thread)
+    description = type("Description", (), {"schema_version": config.SCHEMA_VERSION})()
+    window = object()
+    for pending, saved in ((False, False), (True, False), (False, True)):
+        handler = launcher._make_page_loaded_handler(
+            window, Api(saved), str(tmp_path), description, Prepared(pending), {}
+        )
+        handler()
+    assert starts == ["launch-backup-check", "first-automatic-backup"]
+
+
+def test_close_during_launch_check_cancels_and_job_resumes_close(monkeypatch, tmp_path):
+    class Window:
+        def __init__(self):
+            self.scripts = []
+
+        def evaluate_js(self, script):
+            self.scripts.append(script)
+
+    class Api:
+        _conn = None
+
+        def _log(self, _message):
+            pass
+
+    state = {"running": True, "close_requested": False, "cancel": threading.Event()}
+    resumed = []
+    state["resume_close"] = lambda: resumed.append(True)
+    window = Window()
+    description = type("Description", (), {"schema_version": config.SCHEMA_VERSION})()
+    monkeypatch.setattr(launcher.platform_win, "_save_geometry", lambda *args: None)
+    handler = launcher._make_close_handler(window, Api(), str(tmp_path), description, state)
+
+    assert handler() is False
+    assert state["cancel"].is_set()
+    assert state["close_requested"] is True
+    state["resume_close"] = lambda: resumed.append(True)
+    monkeypatch.setattr(launcher.launch_check, "run", lambda *args, **kwargs: None)
+    launcher._run_launch_backup_check(window, Api(), str(tmp_path), description, state)
+
+    assert resumed == [True]
+
+
+def test_launch_check_worker_exception_logs_and_hides_cover(monkeypatch, tmp_path):
+    class Window:
+        def __init__(self):
+            self.scripts = []
+
+        def evaluate_js(self, script):
+            self.scripts.append(script)
+
+    class Api:
+        _conn = None
+
+        def __init__(self):
+            self.logs = []
+
+        def _log(self, message):
+            self.logs.append(message)
+
+    monkeypatch.setattr(launcher.launch_check, "run", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError()))
+    state = {"running": True, "close_requested": False, "cancel": threading.Event()}
+    window, api = Window(), Api()
+    description = type("Description", (), {"schema_version": config.SCHEMA_VERSION})()
+
+    launcher._run_launch_backup_check(window, api, str(tmp_path), description, state)
+
+    assert state["running"] is False
+    assert any("Launch backup check failed" in message for message in api.logs)
+    assert "setBackingUpOverlay(false, null);" in window.scripts
 
 
 def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, tmp_path):

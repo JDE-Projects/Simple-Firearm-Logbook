@@ -35,6 +35,7 @@ _PLAIN_NAME_RE = re.compile(r"^[^\\/:]+\Z")
 _REPARSE_POINT = getattr(stat_module, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 FAILED_BACKUP_MESSAGE = "The last automatic backup couldn't be saved. The app will try again the next time it opens or closes."
 CLEANUP_PROBLEM_MESSAGE = "Old automatic backups couldn't be cleaned up, so they may be using extra space."
+DAMAGED_LIST_CLEANUP_MESSAGE = "A damaged automatic backup is stopping old backups from being cleaned up, so they may be using extra space."
 DELETE_PROBLEM_MESSAGE = "Some automatic backups couldn't be deleted."
 DELETE_ERROR = "Some automatic backups couldn't be deleted. The app will try again during its next cleanup."
 DEEP_CHECK_TIME_LIMIT_S = 60
@@ -888,7 +889,9 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 warnings.append(cleanup_result.detail)
             result = BackupResult(True, "saved", "backup saved", tuple(warnings), name)
             if result.warnings:
-                record_problem(CLEANUP_PROBLEM_MESSAGE, log)
+                message = (DAMAGED_LIST_CLEANUP_MESSAGE if cleanup_result.failure_kind == "damaged_list"
+                           else CLEANUP_PROBLEM_MESSAGE)
+                record_problem(message, log)
             else:
                 clear_problem(log)
             return result

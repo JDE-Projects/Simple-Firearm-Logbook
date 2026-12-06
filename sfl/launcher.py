@@ -12,14 +12,14 @@ import webview
 
 from sfl import config, platform_win, startup
 from sfl.api import Api
-from sfl.debug_log import describe_error
 from sfl.db import open_db
+from sfl.debug_log import describe_error
 from sfl.paths import app_dir, resource_path
 from sfl.remote_debug import strip_remote_debugging
-from sfl.services import auto_backup, launch_restore, zip_restore_recovery
+from sfl.services import auto_backup, launch_check, launch_restore, zip_restore_recovery
 from sfl.services import settings as settings_service
-from sfl.storage import PlainFileStorage, Storage, install as install_storage
-
+from sfl.storage import PlainFileStorage, Storage
+from sfl.storage import install as install_storage
 
 # Links shown in the About window, as (label, https address) pairs. An
 # embedding app can supply its own or an empty tuple for none.
@@ -145,12 +145,40 @@ def _run_first_backup(win, api, folder, description, state):
         state["resume_close"]()
 
 
+def _run_launch_backup_check(win, api, folder, description, state):
+    """Run the cancellable verifier without letting worker errors affect launch."""
+    try:
+        def before_backup():
+            if state["cancel"].is_set() or state.get("close_requested"):
+                return False
+            state["phase"] = "repair"
+            _set_backing_up_overlay(win, True, "Backing up your photos and documents...")
+            return True
+
+        launch_check.run(api, folder, description.schema_version, state["cancel"], before_backup,
+                         _backup_progress(win, state, True))
+    except Exception as error:  # noqa: BLE001 - launch must survive backup-check trouble.
+        api._log(f"Launch backup check failed ({describe_error(error)})")
+    finally:
+        with _FIRST_BACKUP_LOCK:
+            state["running"] = False
+            close_requested = bool(state.get("close_requested"))
+        if not close_requested:
+            _set_backing_up_overlay(win, False)
+        if close_requested:
+            state["resume_close"]()
+
+
 def _make_close_handler(win, api, folder, description, first_backup_state=None):
     """Create the window close handler that saves changed logbooks first."""
     close_state = {"allowed": False, "running": False}
     first_backup_state = first_backup_state or {"running": False}
 
     def _on_window_closing():
+        with _FIRST_BACKUP_LOCK:
+            cancel = first_backup_state.get("cancel")
+            if cancel is not None:
+                cancel.set()
         platform_win._save_geometry(win, api._log)
         if close_state["allowed"]:
             return True
@@ -161,12 +189,14 @@ def _make_close_handler(win, api, folder, description, first_backup_state=None):
                 first_backup_state["close_requested"] = True
         if waiting:
             if first_request:
+                if first_backup_state.get("phase") == "check":
+                    text = "Finishing the backup check, then closing..."
+                else:
+                    text = ("Finishing the backup, then closing..."
+                            if not first_backup_state.get("total") else
+                            f"Finishing the backup, then closing... {first_backup_state.get('copied', 0)} of {first_backup_state['total']}")
                 threading.Thread(
-                    target=lambda: _set_backing_up_overlay(
-                        win, True, "Finishing the backup, then closing..."
-                        if not first_backup_state.get("total") else
-                        f"Finishing the backup, then closing... {first_backup_state.get('copied', 0)} of {first_backup_state['total']}"
-                    ),
+                    target=lambda: _set_backing_up_overlay(win, True, text),
                     name="first-backup-close-cover", daemon=True,
                 ).start()
             return False
@@ -229,6 +259,19 @@ def _make_page_loaded_handler(win, api, folder, description, prepared, first_bac
     def _on_page_loaded():
         api.flush_debug_warnings()
         # An edition's own prepare step may return a result without the field.
+        if not getattr(prepared, "first_backup_pending", False) and not getattr(api, "_launch_backup_saved", False):
+            with _FIRST_BACKUP_LOCK:
+                if first_backup_state.get("started"):
+                    return
+                first_backup_state["started"] = True
+                first_backup_state["running"] = True
+                first_backup_state["cancel"] = threading.Event()
+                first_backup_state["phase"] = "check"
+            threading.Thread(
+                target=_run_launch_backup_check, args=(win, api, folder, description, first_backup_state),
+                name="launch-backup-check", daemon=True,
+            ).start()
+            return
         if not getattr(prepared, "first_backup_pending", False):
             return
         with _FIRST_BACKUP_LOCK:

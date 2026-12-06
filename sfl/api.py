@@ -14,7 +14,7 @@ from sfl import config, db, paths, platform_win, prefs
 from sfl.debug_log import DebugLog, describe_error
 from sfl.services import app_window as app_window_service
 from sfl.services import attachments as attachments_service
-from sfl.services import auto_backup, launch_backup, zip_restore_recovery
+from sfl.services import auto_backup, launch_backup, launch_check, zip_restore_recovery
 from sfl.services import backup as backup_service
 from sfl.services import export as export_service
 from sfl.services import extension as extension_service
@@ -68,6 +68,9 @@ class Api:
         self._debug_warnings = []
         self._debug_warning_queue = queue.Queue()
         self._debug_warning_worker = None
+        self._backup_warning_queue = queue.Queue()
+        self._backup_warning_worker = None
+        self._backup_warning_pending = False
         self._launch_notices = []
         self._page_loaded = False
         self._debug_log = DebugLog(
@@ -101,6 +104,11 @@ class Api:
             self._launch_notices = []
         if notices:
             self._show_launch_notice(window, " ".join(notices))
+        with self._debug_warning_lock:
+            pending = self._backup_warning_pending
+            self._backup_warning_pending = False
+        if pending:
+            self.notify_backup_warning()
 
     def _show_debug_warning(self, window, message):
         # Send the log's real state with the warning, so a log that turned
@@ -154,6 +162,57 @@ class Api:
                 self._launch_notices.append(message)
                 return
         self._show_launch_notice(window, message)
+
+    def backup_damage_advice(self):
+        return "Copy your data folder to another drive, then try opening the app again."
+
+    def _show_backup_warning(self, window):
+        try:
+            window.evaluate_js("window.onBackupWarning && window.onBackupWarning();")
+        except Exception:  # noqa: BLE001, S110 - warning display is best effort.
+            pass
+
+    def notify_backup_warning(self):
+        with self._debug_warning_lock:
+            window = self._window
+            if window is None or not self._page_loaded:
+                self._backup_warning_pending = True
+                return {"ok": True}
+            self._backup_warning_queue.put(window)
+            if self._backup_warning_worker is None:
+                self._backup_warning_worker = threading.Thread(
+                    target=self._run_backup_warning_worker, name="backup-warning-display", daemon=True
+                )
+                self._backup_warning_worker.start()
+        return {"ok": True}
+
+    def _run_backup_warning_worker(self):
+        while True:
+            window = self._backup_warning_queue.get()
+            try:
+                self._show_backup_warning(window)
+            finally:
+                self._backup_warning_queue.task_done()
+
+    def get_backup_warning(self):
+        try:
+            problem = launch_check.read_problem("repair_failed", self._log)
+            if problem is None or problem.get("dismissed"):
+                return {"warning": None}
+            return {"warning": {"message": launch_check.REPAIR_FAILED_MESSAGE,
+                                "advice": self.backup_damage_advice(), "at": problem["at"]}}
+        except Exception as error:  # noqa: BLE001 - bridge calls must not escape.
+            self._log(f"Backup warning could not be read ({describe_error(error)})")
+            return {"warning": None}
+
+    def dismiss_backup_warning(self):
+        try:
+            if launch_check.read_problem("repair_failed", self._log) is not None:
+                launch_check.dismiss_problem(self._log)
+            return {"ok": True}
+        except Exception as error:  # noqa: BLE001 - bridge calls must not escape.
+            self._log(f"Backup warning could not be dismissed ({describe_error(error)})")
+            return {"ok": False}
 
     def set_conn(self, conn: sqlite3.Connection):
         with db.connection_lock():
@@ -445,10 +504,25 @@ class Api:
                                 total += os.path.getsize(os.path.join(directory, name))
                             except FileNotFoundError:
                                 pass
+            check_problems = launch_check.problems(self._log)
+            messages = {
+                "repair_failed": launch_check.REPAIR_FAILED_MESSAGE,
+                "files_missing": launch_check.FILES_MISSING_MESSAGE,
+                "unchecked": launch_check.UNCHECKED_MESSAGE,
+            }
+            listed_problems = [{"kind": cause, "message": messages[cause], "at": check_problems[cause]["at"]}
+                               for cause in ("repair_failed", "files_missing", "unchecked")
+                               if check_problems[cause] is not None]
+            backup_problem = auto_backup.read_problem(self._log)
+            if backup_problem is not None:
+                listed_problems.append({"kind": "backup", "message": backup_problem["message"], "at": backup_problem["at"]})
+            priority = ("repair_failed", "files_missing", "backup", "unchecked")
+            problem = next((item for kind in priority for item in listed_problems if item["kind"] == kind), None)
             return {"manual": manual,
                     "automatic": {"last_created_at": backups[0].get("created_at") if backups else None,
                                   "count": len(backups), "bytes": total},
-                    "problem": auto_backup.read_problem(self._log)}
+                    "problem": problem, "problems": listed_problems,
+                    "advice": self.backup_damage_advice()}
         except Exception as error:  # noqa: BLE001 - status must always be safe for the window
             self._log(f"Backup details could not be read ({describe_error(error)})")
             return {"ok": False, "error": "Couldn't read the backup details."}
@@ -463,7 +537,10 @@ class Api:
     def delete_all_automatic_backups(self):
         if self._restore_staging:
             return {"ok": False, "error": "Finish or cancel the restore first."}
-        return auto_backup.delete_all(paths.app_dir(), self._log)
+        result = auto_backup.delete_all(paths.app_dir(), self._log)
+        if result.get("ok"):
+            launch_check.clear_all_problems(self._log)
+        return result
 
     def take_automatic_backup_now(self):
         data_folder = paths.app_dir()

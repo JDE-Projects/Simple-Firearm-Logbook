@@ -475,6 +475,7 @@ def test_schema_change_takes_before_upgrade_backup_at_launch(tmp_path):
     assert len(_backups(tmp_path)) == 1
     assert result.first_backup_pending is False
     result.conn.close()
+    result.conn.close()
 
 
 def test_v132_layout_upgrades_after_a_checked_before_upgrade_backup(tmp_path, v132_layout):
@@ -633,4 +634,20 @@ def test_failed_existing_backup_check_takes_launch_backup(tmp_path, monkeypatch)
 
     assert len(_backups(tmp_path)) == 1
     assert result.first_backup_pending is False
-    result.conn.close()
+
+
+@pytest.mark.parametrize(("result", "saved"), [
+    (auto_backup.BackupResult(True, "saved", "ok"), True),
+    (auto_backup.BackupResult(True, "skipped_unchanged", "ok"), False),
+    (auto_backup.BackupResult(False, "failed", "no"), False),
+])
+def test_take_launch_backup_marks_only_saved_result(tmp_path, monkeypatch, result, saved):
+    api = FakeApi()
+    conn = open_db(str(tmp_path / config.DB_FILENAME))
+    monkeypatch.setattr(startup.auto_backup, "create_backup", lambda *_args, **_kwargs: result)
+    try:
+        startup._take_launch_backup(api, conn, str(tmp_path / config.DB_FILENAME), config.SCHEMA_VERSION,
+                                    schema_changes=False)
+    finally:
+        conn.close()
+    assert api._launch_backup_saved is saved

@@ -80,7 +80,7 @@ def test_1d_4_unreadable_list_records_cleanup_problem(setup, tmp_path):
     (folder / "SFL_Auto_20260101-000000-abcd.json").write_text("bad")
     result = _save(setup, tmp_path)
     assert result.warnings
-    assert auto_backup.read_problem(QUIET)["message"] == auto_backup.CLEANUP_PROBLEM_MESSAGE
+    assert auto_backup.read_problem(QUIET)["message"] == auto_backup.DAMAGED_LIST_CLEANUP_MESSAGE
 
 
 def test_1d_5_unreadable_recovery_record_is_warning_and_problem(setup, tmp_path):
@@ -149,6 +149,8 @@ def test_1d_11_empty_summary(setup):
         "manual": None,
         "automatic": {"last_created_at": None, "count": 0, "bytes": 0},
         "problem": None,
+        "problems": [],
+        "advice": "Copy your data folder to another drive, then try opening the app again.",
     }
 
 
@@ -172,6 +174,39 @@ def test_1d_12_summary_counts_only_owned_files(setup, tmp_path):
 def test_1d_13_manual_summary_missing_file(setup, tmp_path):
     prefs.save_prefs({"last_manual_backup": {"path": str(tmp_path / "gone.zip"), "created_at": "now"}})
     assert Api().get_backups_summary()["manual"]["exists"] is False
+
+
+def test_backup_summary_warning_dismissal_and_delete_clear_check_problems(setup):
+    from sfl.services import launch_check
+
+    api = Api()
+    launch_check.record_problem("unchecked", QUIET)
+    launch_check.record_problem("files_missing", QUIET)
+    launch_check.record_problem("repair_failed", QUIET)
+    auto_backup.record_problem("backup", QUIET)
+    summary = api.get_backups_summary()
+    assert [item["kind"] for item in summary["problems"]] == [
+        "repair_failed", "files_missing", "unchecked", "backup"
+    ]
+    assert summary["problem"]["kind"] == "repair_failed"
+    assert api.get_backup_warning()["warning"]["advice"] == api.backup_damage_advice()
+    assert api.dismiss_backup_warning() == {"ok": True}
+    assert api.get_backup_warning() == {"warning": None}
+    assert api.delete_all_automatic_backups()["ok"]
+    assert launch_check.problems(QUIET) == {"repair_failed": None, "files_missing": None, "unchecked": None}
+
+
+def test_backup_damage_advice_override_appears_in_summary_and_warning(setup):
+    from sfl.services import launch_check
+
+    class AdviceApi(Api):
+        def backup_damage_advice(self):
+            return "Edition-specific advice."
+
+    launch_check.record_problem("repair_failed", QUIET)
+    api = AdviceApi()
+    assert api.get_backups_summary()["advice"] == "Edition-specific advice."
+    assert api.get_backup_warning()["warning"]["advice"] == "Edition-specific advice."
 
 
 def test_1d_14_api_list_matches_service(setup, tmp_path):
@@ -544,7 +579,7 @@ def test_1d_33_result_without_pending_field_starts_no_first_backup(tmp_path, mon
     launcher._make_page_loaded_handler(_CloseWindow(), api, str(tmp_path), _CloseDescription(), prepared, {})()
 
     assert api.flushed == 1
-    assert _RecordingThread.started == []
+    assert _RecordingThread.started == [True]
 
 
 def test_1d_34_pending_first_backup_starts_once_marked_running(tmp_path, monkeypatch):
