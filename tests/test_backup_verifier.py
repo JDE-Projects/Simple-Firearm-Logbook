@@ -264,7 +264,8 @@ def test_23_deep_check_releases_lock_while_reading(tmp_path, monkeypatch):
             if acquired[-1]:
                 auto_backup.BACKUP_LOCK.release()
         thread = threading.Thread(target=acquire_and_release)
-        thread.start(); thread.join()
+        thread.start()
+        thread.join()
         return original(path, cancel)
     monkeypatch.setattr(auto_backup, "_deep_hash", checking)
     auto_backup.deep_check(tmp_path, name, lambda _: None)
@@ -314,7 +315,9 @@ def test_27_clear_leftovers_only_removes_progress_temp(tmp_path):
 def test_28_quick_check_can_skip_records(tmp_path):
     name, folder = backup(tmp_path)
     path = folder / name
-    data = bytearray(path.read_bytes()); data[100] ^= 1; path.write_bytes(data)
+    data = bytearray(path.read_bytes())
+    data[100] ^= 1
+    path.write_bytes(data)
     assert auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None, check_records=False).status == "good"
     assert auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None).damaged == ("records",)
 
