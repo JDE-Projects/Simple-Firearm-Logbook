@@ -58,6 +58,76 @@ def _forward(folder, record):
             os.replace(folder / record["staging_name"] / filename, folder / filename)
 
 
+def _permission_error(winerror):
+    return PermissionError(13, "file is held open", None, winerror)
+
+
+def test_replace_with_retry_retries_a_sharing_violation(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.write_bytes(b"moved")
+    original_replace = recovery.os.replace
+    attempts = 0
+    sleeps = []
+
+    def held_once(src, dst):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _permission_error(32)
+        return original_replace(src, dst)
+
+    monkeypatch.setattr(recovery.os, "replace", held_once)
+
+    recovery.replace_with_retry(str(source), str(destination), sleep=sleeps.append)
+
+    assert destination.read_bytes() == b"moved"
+    assert attempts == 2
+    assert sleeps == [0.1]
+
+
+def test_replace_with_retry_raises_last_access_denied_error_after_seven_tries(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.write_bytes(b"not moved")
+    errors = []
+    sleeps = []
+
+    def always_held(src, dst):
+        error = _permission_error(5)
+        errors.append(error)
+        raise error
+
+    monkeypatch.setattr(recovery.os, "replace", always_held)
+
+    with pytest.raises(PermissionError) as raised:
+        recovery.replace_with_retry(str(source), str(destination), sleep=sleeps.append)
+
+    assert raised.value is errors[-1]
+    assert len(errors) == 7
+    assert sleeps == [0.1, 0.2, 0.3, 0.4, 0.5, 0.5]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("missing"), _permission_error(None)])
+def test_replace_with_retry_does_not_retry_other_errors(tmp_path, monkeypatch, error):
+    attempts = 0
+    sleeps = []
+
+    def fail(src, dst):
+        nonlocal attempts
+        attempts += 1
+        raise error
+
+    monkeypatch.setattr(recovery.os, "replace", fail)
+
+    with pytest.raises(type(error)) as raised:
+        recovery.replace_with_retry(str(tmp_path / "source"), str(tmp_path / "destination"), sleep=sleeps.append)
+
+    assert raised.value is error
+    assert attempts == 1
+    assert sleeps == []
+
+
 def test_undo_uses_staged_flag_not_staging_path(tmp_path):
     stage, aside, record = _tree(tmp_path)
     _forward(tmp_path, record)
@@ -65,6 +135,30 @@ def test_undo_uses_staged_flag_not_staging_path(tmp_path):
     # A live photo not recorded as staged must not be moved into staging.
     assert recovery.undo(str(tmp_path), record) is False
     assert (tmp_path / config.PHOTOS_DIRNAME / "photo.jpg").read_bytes() == b"new-photo"
+
+
+def test_undo_retries_a_held_rollback_move(tmp_path, monkeypatch):
+    _, _, record = _tree(tmp_path)
+    _forward(tmp_path, record)
+    original_retry = recovery.replace_with_retry
+    original_replace = recovery.os.replace
+    attempts = 0
+
+    def without_wait(src, dst):
+        return original_retry(src, dst, sleep=lambda _: None)
+
+    def held_once(src, dst):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _permission_error(32)
+        return original_replace(src, dst)
+
+    monkeypatch.setattr(recovery, "replace_with_retry", without_wait)
+    monkeypatch.setattr(recovery.os, "replace", held_once)
+
+    assert recovery.undo(str(tmp_path), record) is True
+    assert _contents(tmp_path) == ("old", b"old-photo", b"old-doc")
 
 
 @pytest.mark.parametrize("step", range(1, 7))
