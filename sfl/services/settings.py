@@ -9,7 +9,7 @@ import urllib.request
 from sfl import config
 from sfl.debug_log import describe_error
 from sfl.errors import _update_error_reason
-from sfl.prefs import load_prefs, save_prefs
+from sfl.prefs import load_prefs, update_prefs
 
 
 _THEME_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -47,9 +47,7 @@ def get_theme(log=None):
 def save_theme(log, theme: str):
     if not isinstance(theme, str) or theme not in allowed_themes():
         return {"ok": False}
-    prefs = load_prefs(log)
-    prefs["theme"] = theme
-    if save_prefs(prefs, log):
+    if update_prefs(lambda prefs: prefs.__setitem__("theme", theme), log):
         log(f"Theme set to {theme}")
         return {"ok": True}
     log("Could not save theme pref")
@@ -64,9 +62,7 @@ def _load_startup_check(log=None) -> bool:
 def save_startup_check(log, on):
     if type(on) is not bool:
         return {"ok": False, "error": "Startup update check must be on or off."}
-    prefs = load_prefs(log)
-    prefs["startup_update_check"] = on
-    if not save_prefs(prefs, log):
+    if not update_prefs(lambda prefs: prefs.__setitem__("startup_update_check", on), log):
         log("Could not save startup update check setting")
         return {"ok": False, "error": "Couldn't save the setting."}
     log(f"Startup update check set to {'on' if on else 'off'}")

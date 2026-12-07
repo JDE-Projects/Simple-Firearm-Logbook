@@ -6,7 +6,7 @@ import time
 import pytest
 
 from sfl import config, db, paths, storage
-from sfl.services import auto_backup, launch_check
+from sfl.services import auto_backup, launch_check, settings
 
 def QUIET(_message):
     return None
@@ -343,6 +343,41 @@ def test_later_good_save_drops_memory_copy(prefs_only, monkeypatch):
 
     assert "unchecked" not in launch_check._unsaved
     assert launch_check.read_problem("unchecked", QUIET) is not None
+
+
+def test_record_problem_concurrent_with_theme_save_keeps_both(prefs_only, monkeypatch):
+    entered_save = threading.Event()
+    release_save = threading.Event()
+    theme_started = threading.Event()
+    theme_result = {}
+    real_save = launch_check.prefs.save_prefs
+
+    def blocking_save(data, log=None):
+        if not entered_save.is_set():
+            entered_save.set()
+            assert release_save.wait(timeout=2)
+        return real_save(data, log)
+
+    def save_theme():
+        theme_started.set()
+        theme_result.update(settings.save_theme(QUIET, "light"))
+
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", blocking_save)
+    problem_thread = threading.Thread(target=launch_check.record_problem, args=("unchecked", QUIET))
+    problem_thread.start()
+    assert entered_save.wait(timeout=2)
+    theme_thread = threading.Thread(target=save_theme)
+    theme_thread.start()
+    assert theme_started.wait(timeout=2)
+    release_save.set()
+    problem_thread.join(timeout=2)
+    theme_thread.join(timeout=2)
+
+    assert not problem_thread.is_alive() and not theme_thread.is_alive()
+    assert theme_result == {"ok": True}
+    saved = launch_check.prefs.load_prefs()
+    assert saved["theme"] == "light"
+    assert "unchecked" in saved["backup_check"]
 
 
 def test_failed_repair_with_unwritable_settings_shows_bar(backup, monkeypatch):
