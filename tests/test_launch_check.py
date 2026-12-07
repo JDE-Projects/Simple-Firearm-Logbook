@@ -428,30 +428,48 @@ def test_later_good_save_drops_memory_copy(prefs_only, monkeypatch):
 
 
 def test_record_problem_concurrent_with_theme_save_keeps_both(prefs_only, monkeypatch):
-    entered_save = threading.Event()
-    release_save = threading.Event()
-    theme_started = threading.Event()
+    second_waiting = threading.Event()
+    first_updating = threading.Event()
     theme_result = {}
-    real_save = launch_check.prefs.save_prefs
 
-    def blocking_save(data, log=None):
-        if not entered_save.is_set():
-            entered_save.set()
-            assert release_save.wait(timeout=2)
-        return real_save(data, log)
+    class WaitingLock:
+        def __init__(self, lock):
+            self._lock = lock
+            self._first_thread = None
+
+        def __enter__(self):
+            current = threading.get_ident()
+            if self._first_thread is None:
+                self._first_thread = current
+            elif current != self._first_thread:
+                second_waiting.set()
+            return self._lock.__enter__()
+
+        def __exit__(self, *args):
+            return self._lock.__exit__(*args)
+
+    monkeypatch.setattr(launch_check.prefs, "_LOCK", WaitingLock(launch_check.prefs._LOCK))
+
+    real_update = launch_check.prefs.update_prefs
+
+    def waiting_update(mutate, log):
+        def wait_for_theme(data):
+            result = mutate(data)
+            first_updating.set()
+            assert second_waiting.wait(timeout=2)
+            return result
+
+        return real_update(wait_for_theme, log)
 
     def save_theme():
-        theme_started.set()
         theme_result.update(settings.save_theme(QUIET, "light"))
 
-    monkeypatch.setattr(launch_check.prefs, "save_prefs", blocking_save)
+    monkeypatch.setattr(launch_check.prefs, "update_prefs", waiting_update)
     problem_thread = threading.Thread(target=launch_check.record_problem, args=("unchecked", QUIET))
     problem_thread.start()
-    assert entered_save.wait(timeout=2)
+    assert first_updating.wait(timeout=2)
     theme_thread = threading.Thread(target=save_theme)
     theme_thread.start()
-    assert theme_started.wait(timeout=2)
-    release_save.set()
     problem_thread.join(timeout=2)
     theme_thread.join(timeout=2)
 

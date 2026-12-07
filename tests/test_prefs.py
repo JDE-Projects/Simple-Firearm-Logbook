@@ -135,20 +135,36 @@ def test_save_theme_preserves_existing_window_preferences(monkeypatch, tmp_path)
 def test_update_prefs_concurrent_different_keys_both_persist(monkeypatch, tmp_path):
     pref_path = _use_pref_path(monkeypatch, tmp_path)
     first_mutating = threading.Event()
-    second_started = threading.Event()
-    release_first = threading.Event()
+    second_waiting = threading.Event()
     results = {}
+
+    class WaitingLock:
+        def __init__(self, lock):
+            self._lock = lock
+            self._first_thread = None
+
+        def __enter__(self):
+            current = threading.get_ident()
+            if self._first_thread is None:
+                self._first_thread = current
+            elif current != self._first_thread:
+                second_waiting.set()
+            return self._lock.__enter__()
+
+        def __exit__(self, *args):
+            return self._lock.__exit__(*args)
+
+    monkeypatch.setattr(prefs_module, "_LOCK", WaitingLock(prefs_module._LOCK))
 
     def first(data):
         data["a"] = 1
         first_mutating.set()
-        assert release_first.wait(timeout=2)
+        assert second_waiting.wait(timeout=2)
 
     def run_first():
         results["a"] = prefs_module.update_prefs(first)
 
     def run_second():
-        second_started.set()
         results["b"] = prefs_module.update_prefs(lambda data: data.__setitem__("b", 2))
 
     thread_a = threading.Thread(target=run_first)
@@ -156,8 +172,6 @@ def test_update_prefs_concurrent_different_keys_both_persist(monkeypatch, tmp_pa
     assert first_mutating.wait(timeout=2)
     thread_b = threading.Thread(target=run_second)
     thread_b.start()
-    assert second_started.wait(timeout=2)
-    release_first.set()
     thread_a.join(timeout=2)
     thread_b.join(timeout=2)
 
