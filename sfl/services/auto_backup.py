@@ -766,7 +766,7 @@ def _store_new_object(source, files_folder, extension, expected_size, expected_m
         raise
 
 
-def create_backup(conn, data_folder, schema_version, log, kind="automatic", force=False, progress=None, protected=()):
+def create_backup(conn, data_folder, schema_version, log, kind="automatic", force=False, progress=None, protected=(), recheck=()):
     """Create one committed automatic full backup, never raising to its caller."""
     with BACKUP_LOCK:
         folder = _folder(data_folder)
@@ -774,6 +774,8 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
         try:
             if kind not in BACKUP_KINDS:
                 raise ValueError("invalid backup kind")
+            recheck_objects = {item.split("/", 1)[1] for item in recheck
+                               if isinstance(item, str) and OBJECT_RE.fullmatch(item)}
             os.makedirs(folder, exist_ok=True)
             warnings.extend(_clear_leftovers(folder, log))
             with connection_lock():
@@ -830,12 +832,13 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                         progress(copied, copy_total)
                 else:
                     object_name = prior["object"].split("/", 1)[1]
-                    expected_hash = object_name.split(".", 1)[0]
-                    destination = os.path.join(_files_folder(folder), object_name)
-                    if not _verify_or_repair_object(destination, expected_hash, full_path, checked_objects, log):
-                        extension = os.path.splitext(stored_filename)[1].lower()
-                        object_name = _store_new_object(full_path, _files_folder(folder), extension,
-                                                        size, mtime_ns, checked_objects, log)
+                    if object_name in recheck_objects:
+                        expected_hash = object_name.split(".", 1)[0]
+                        destination = os.path.join(_files_folder(folder), object_name)
+                        if not _verify_or_repair_object(destination, expected_hash, full_path, checked_objects, log):
+                            extension = os.path.splitext(stored_filename)[1].lower()
+                            object_name = _store_new_object(full_path, _files_folder(folder), extension,
+                                                            size, mtime_ns, checked_objects, log)
                 entries.append({"table": table, "stored_filename": stored_filename,
                                 "object": f"files/{object_name}", "size": size,
                                 "mtime_ns": mtime_ns})
@@ -934,7 +937,9 @@ def _validate_list_payload(name, payload):
 def check_backup_set(data_folder, name, schema_version):
     """Check a list, details size, records hash, and records database.
 
-    Stored copies are verified when a backup is made and per file at restore.
+    New stored copies are read back when saved; reused copies are checked by
+    size when saved and read in full by the background deep check. Each file
+    is checked at restore.
     """
     with BACKUP_LOCK:
         try:

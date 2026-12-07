@@ -179,7 +179,7 @@ def _held_files(folder, name):
         return None
 
 
-def _repair(api, folder, schema_version, name, cancel, before_backup, progress):
+def _repair(api, folder, schema_version, name, cancel, before_backup, progress, recheck=()):
     """Recheck under the lock, then make one forced replacement when needed."""
     if _cancelled(cancel) or (before_backup is not None and not before_backup()):
         return
@@ -197,7 +197,8 @@ def _repair(api, folder, schema_version, name, cancel, before_backup, progress):
                     return
             held = _held_files(folder, newest)
             result = auto_backup.create_backup(
-                api._conn, folder, schema_version, api._log, kind="automatic", force=True, progress=progress
+                api._conn, folder, schema_version, api._log, kind="automatic", force=True, progress=progress,
+                recheck=recheck
             )
             if not result.ok or result.status != "saved":
                 raise RuntimeError(result.detail)
@@ -241,13 +242,13 @@ def run(api, folder, schema_version, cancel=None, before_backup=None, progress=N
             record_problem("unchecked", api._log)
             return
         if quick.status == "damaged":
-            _repair(api, folder, schema_version, name, cancel, before_backup, progress)
+            _repair(api, folder, schema_version, name, cancel, before_backup, progress, quick.damaged)
             return
         deep = auto_backup.deep_check(folder, name, api._log, cancel=cancel)
         if _cancelled(cancel) or deep.cancelled:
             return
         if deep.status == "damaged" or deep.damaged:
-            _repair(api, folder, schema_version, name, cancel, before_backup, progress)
+            _repair(api, folder, schema_version, name, cancel, before_backup, progress, deep.damaged)
         elif deep.status == "unreachable" or deep.unreachable:
             record_problem("unchecked", api._log)
         else:

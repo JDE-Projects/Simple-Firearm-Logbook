@@ -253,7 +253,7 @@ def test_unrepairable_copy_blocks_upgrade(tmp_path, monkeypatch):
     folder = tmp_path / config.BACKUPS_DIRNAME
     payload = auto_backup._read_list(str(next(folder.glob("SFL_Auto_*.json"))))
     object_path = folder / payload["files"][0]["object"]
-    object_path.write_bytes(b"wrong-one")
+    object_path.write_bytes(b"wrong")  # Wrong size, so the upgrade backup's size check sees it.
     conn = sqlite3.connect(path)
     conn.execute("ALTER TABLE firearms DROP COLUMN nfa_stamp_date")
     conn.commit()

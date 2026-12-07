@@ -79,6 +79,19 @@ def test_deep_damage_repaired_with_matching_object_hash(backup):
     assert not checked.damaged
 
 
+def test_deep_damage_passes_damaged_objects_to_repair(backup, monkeypatch):
+    folder, _conn, saved, api = backup
+    calls = []
+    monkeypatch.setattr(auto_backup, "deep_check", lambda *args, **kwargs: auto_backup.VerifyResult(
+        "damaged", damaged=("files/abc.jpg",)))
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: calls.append(kwargs) or auto_backup.BackupResult(
+        True, "saved", "", name=saved.name))
+
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+
+    assert calls == [{"kind": "automatic", "force": True, "progress": None, "recheck": ("files/abc.jpg",)}]
+
+
 def test_repair_with_missing_live_file_records_files_missing(backup):
     folder, _conn, saved, api = backup
     payload = auto_backup._read_list(str(folder / config.BACKUPS_DIRNAME / auto_backup._list_name(saved.name)))
