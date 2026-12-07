@@ -134,7 +134,7 @@ def test_1d_9_manual_dialog_directory(setup, tmp_path, monkeypatch):
 
 
 def test_1d_10_manual_prefs_failure_warns_without_path_in_log(setup, tmp_path, monkeypatch):
-    monkeypatch.setattr(backup.prefs, "save_prefs", lambda *_: False)
+    monkeypatch.setattr(prefs, "save_prefs", lambda *_: False)
     logs = []
     path = tmp_path / "manual.zip"
     result = backup.create_backup(setup, _Window(str(path)), logs.append)

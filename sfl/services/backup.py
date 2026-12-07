@@ -42,13 +42,17 @@ def create_backup(conn, window, log):
         outcome = _write_backup_zip(conn, path, log)
         outcome["path"] = path
         if outcome.get("ok"):
-            saved = prefs.load_prefs(log)
-            saved["last_manual_backup"] = {
+            manual_backup = {
                 "path": path,
                 "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             }
-            saved["last_backup_folder"] = os.path.dirname(path)
-            if not prefs.save_prefs(saved, log):
+            backup_folder = os.path.dirname(path)
+
+            def update(saved):
+                saved["last_manual_backup"] = manual_backup
+                saved["last_backup_folder"] = backup_folder
+
+            if not prefs.update_prefs(update, log):
                 outcome["warning"] = "Your backup was saved, but the app couldn't record where it was saved."
                 log("Manual backup location could not be saved")
         return outcome

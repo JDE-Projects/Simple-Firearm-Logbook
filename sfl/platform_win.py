@@ -194,9 +194,8 @@ def _save_geometry(win, log=None) -> None:
             return
         if w <= 0 or h <= 0:
             return
-        prefs_data = prefs.load_prefs(log)
-        prefs_data["window"] = {"x": x, "y": y, "width": w, "height": h}
-        prefs.save_prefs(prefs_data, log)
+        geometry = {"x": x, "y": y, "width": w, "height": h}
+        prefs.update_prefs(lambda data: data.__setitem__("window", geometry), log)
     except Exception:
         pass
 

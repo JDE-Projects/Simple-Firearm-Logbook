@@ -1,6 +1,9 @@
 """Tests for the local JSON preferences store."""
 
 import json
+import threading
+
+import pytest
 
 import simple_firearm_logbook as app
 from sfl import paths
@@ -127,3 +130,74 @@ def test_save_theme_preserves_existing_window_preferences(monkeypatch, tmp_path)
 
     assert api.save_theme("light") == {"ok": True}
     assert app.load_prefs() == {"theme": "light", "window": window}
+
+
+def test_update_prefs_concurrent_different_keys_both_persist(monkeypatch, tmp_path):
+    pref_path = _use_pref_path(monkeypatch, tmp_path)
+    first_mutating = threading.Event()
+    second_started = threading.Event()
+    release_first = threading.Event()
+    results = {}
+
+    def first(data):
+        data["a"] = 1
+        first_mutating.set()
+        assert release_first.wait(timeout=2)
+
+    def run_first():
+        results["a"] = prefs_module.update_prefs(first)
+
+    def run_second():
+        second_started.set()
+        results["b"] = prefs_module.update_prefs(lambda data: data.__setitem__("b", 2))
+
+    thread_a = threading.Thread(target=run_first)
+    thread_a.start()
+    assert first_mutating.wait(timeout=2)
+    thread_b = threading.Thread(target=run_second)
+    thread_b.start()
+    assert second_started.wait(timeout=2)
+    release_first.set()
+    thread_a.join(timeout=2)
+    thread_b.join(timeout=2)
+
+    assert not thread_a.is_alive() and not thread_b.is_alive()
+    assert results == {"a": True, "b": True}
+    assert json.loads(pref_path.read_text(encoding="utf-8")) == {"a": 1, "b": 2}
+
+
+def test_update_prefs_failed_save_returns_false(monkeypatch, tmp_path):
+    _use_pref_path(monkeypatch, tmp_path)
+    monkeypatch.setattr(prefs_module, "save_prefs", lambda *_args, **_kwargs: False)
+
+    assert prefs_module.update_prefs(lambda data: data.__setitem__("theme", "light")) is False
+
+
+def test_update_prefs_skip_save_when_mutate_returns_false(monkeypatch, tmp_path):
+    pref_path = _use_pref_path(monkeypatch, tmp_path)
+    pref_path.write_text('{"theme": "dark"}', encoding="utf-8")
+    saved = []
+    monkeypatch.setattr(prefs_module, "save_prefs", lambda *_args, **_kwargs: saved.append(True))
+
+    assert prefs_module.update_prefs(lambda _data: False) is True
+    assert saved == []
+    assert pref_path.read_text(encoding="utf-8") == '{"theme": "dark"}'
+
+
+def test_update_prefs_mutate_exception_propagates_and_releases_lock(monkeypatch, tmp_path):
+    _use_pref_path(monkeypatch, tmp_path)
+
+    def broken(_data):
+        raise RuntimeError("broken mutation")
+
+    with pytest.raises(RuntimeError, match="broken mutation"):
+        prefs_module.update_prefs(broken)
+
+    completed = threading.Event()
+    thread = threading.Thread(target=lambda: (prefs_module.update_prefs(
+        lambda data: data.__setitem__("theme", "light")), completed.set()))
+    thread.start()
+    thread.join(timeout=2)
+
+    assert not thread.is_alive()
+    assert completed.is_set()

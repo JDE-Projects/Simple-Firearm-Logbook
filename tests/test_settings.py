@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from sfl import config, paths
+from sfl import config, paths, prefs
 from sfl.api import Api
 from sfl.services import firearms, settings
 
@@ -123,7 +123,7 @@ def test_save_startup_check_preserves_other_preferences(monkeypatch, tmp_path):
 def test_save_startup_check_reports_save_failure(monkeypatch, tmp_path):
     _use_pref_path(monkeypatch, tmp_path)
     logged = []
-    monkeypatch.setattr(settings, "save_prefs", lambda *_: False)
+    monkeypatch.setattr(prefs, "save_prefs", lambda *_: False)
 
     assert settings.save_startup_check(logged.append, False) == {
         "ok": False,

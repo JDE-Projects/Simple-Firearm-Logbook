@@ -74,12 +74,11 @@ _extension_data_restorer = None
 def record_problem(message, log):
     """Remember a backup issue without letting settings trouble disrupt backups."""
     try:
-        saved = prefs.load_prefs(log)
-        saved["backup_problem"] = {
+        problem = {
             "message": message,
             "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         }
-        if not prefs.save_prefs(saved, log):
+        if not prefs.update_prefs(lambda saved: saved.__setitem__("backup_problem", problem), log):
             log("Automatic backup problem could not be saved to settings")
     except Exception as error:  # noqa: BLE001 - backup reporting must never escape
         log(f"Automatic backup problem could not be saved ({describe_error(error)})")
@@ -87,12 +86,13 @@ def record_problem(message, log):
 
 def clear_problem(log):
     """Clear a remembered backup issue, best effort."""
-    try:
-        saved = prefs.load_prefs(log)
+    def update(saved):
         if "backup_problem" not in saved:
-            return
+            return False
         saved.pop("backup_problem", None)
-        if not prefs.save_prefs(saved, log):
+
+    try:
+        if not prefs.update_prefs(update, log):
             log("Automatic backup problem could not be cleared from settings")
     except Exception as error:  # noqa: BLE001 - backup reporting must never escape
         log(f"Automatic backup problem could not be cleared ({describe_error(error)})")

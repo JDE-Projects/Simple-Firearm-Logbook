@@ -69,12 +69,11 @@ def warning_due(record, now=None):
     return (now or _now()) - dismissed_at >= datetime.timedelta(days=REMIND_AFTER_DAYS)
 
 
-def _save_records(saved, records, log):
+def _save_records(saved, records):
     if records:
         saved["backup_check"] = records
     else:
         saved.pop("backup_check", None)
-    return bool(prefs.save_prefs(saved, log))
 
 
 def record_problem(cause, log):
@@ -82,20 +81,24 @@ def record_problem(cause, log):
     if cause not in _CAUSES:
         return
     record = {"at": _now().isoformat(timespec="seconds")}
-    try:
-        saved = prefs.load_prefs(log)
+    unsaved = _unsaved.get(cause)
+
+    def update(saved):
         records = saved.get("backup_check")
         records = dict(records) if isinstance(records, dict) else {}
         if cause == "repair_failed":
             # A repeat failure keeps an earlier dismissal and its date, so the
             # bar returns on the weekly reminder rather than every launch.
-            previous = _unsaved.get(cause) or records.get(cause)
+            previous = unsaved or records.get(cause)
             previous = previous if _well_formed(cause, previous) else {}
             record["dismissed"] = bool(previous.get("dismissed"))
             if record["dismissed"] and isinstance(previous.get("dismissed_at"), str):
                 record["dismissed_at"] = previous["dismissed_at"]
         records[cause] = record
-        if _save_records(saved, records, log):
+        _save_records(saved, records)
+
+    try:
+        if prefs.update_prefs(update, log):
             _unsaved.pop(cause, None)
             return
         log("Launch backup check problem could not be saved (settings save failed)")
@@ -111,14 +114,21 @@ def clear_problem(cause, log):
     if cause not in _CAUSES:
         return
     _unsaved.pop(cause, None)
-    try:
-        saved = prefs.load_prefs(log)
+
+    changed = False
+
+    def update(saved):
+        nonlocal changed
         records = saved.get("backup_check")
         if not isinstance(records, dict) or cause not in records:
-            return
+            return False
         records = dict(records)
         records.pop(cause, None)
-        if not _save_records(saved, records, log):
+        _save_records(saved, records)
+        changed = True
+
+    try:
+        if not prefs.update_prefs(update, log) and changed:
             log("Launch backup check problem could not be cleared (settings save failed)")
     except Exception as error:  # noqa: BLE001 - preferences must not stop the checker.
         log(f"Launch backup check problem could not be cleared ({describe_error(error)})")
@@ -131,14 +141,17 @@ def dismiss_problem(log):
         # Preferences already refused this record; hide it for this run only.
         _unsaved["repair_failed"] = dict(_unsaved["repair_failed"], dismissed=True, dismissed_at=stamp)
         return True
-    try:
-        saved = prefs.load_prefs(log)
+
+    def update(saved):
         records = saved.get("backup_check")
         if not isinstance(records, dict) or not _well_formed("repair_failed", records.get("repair_failed")):
-            return True
+            return False
         records = dict(records)
         records["repair_failed"] = dict(records["repair_failed"], dismissed=True, dismissed_at=stamp)
-        if _save_records(saved, records, log):
+        _save_records(saved, records)
+
+    try:
+        if prefs.update_prefs(update, log):
             return True
         log("Launch backup check problem could not be dismissed (settings save failed)")
         return False
