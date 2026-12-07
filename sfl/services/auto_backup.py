@@ -19,6 +19,9 @@ from sfl.debug_log import describe_error
 from sfl.services import launch_backup, zip_restore_recovery
 
 BACKUP_LOCK = threading.RLock()
+# A cancellable quick check asks SQLite to test the cancel signal after this
+# many internal steps, so a stop interrupts the integrity check partway.
+_SQLITE_CANCEL_STEPS = 1000
 BACKUP_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.db\Z", re.ASCII)
 LIST_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.json\Z", re.ASCII)
 DETAILS_FILENAME_RE = re.compile(r"^SFL_Auto_\d{8}-\d{6}-[0-9a-f]{4}\.details\Z", re.ASCII)
@@ -169,11 +172,15 @@ def _write_list(path, payload):
         os.fsync(writer.fileno())
 
 
-def _hash_path(path):
+def _hash_path(path, cancel=None):
     digest = hashlib.sha256()
     with open(path, "rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        while chunk := source.read(1024 * 1024):
+            if cancel is not None and cancel.is_set():
+                return None
             digest.update(chunk)
+    if cancel is not None and cancel.is_set():
+        return None
     return digest.hexdigest()
 
 
@@ -230,13 +237,15 @@ def newest_backup_name(data_folder, log):
     return max(candidates, default=(None, None))[1]
 
 
-def quick_check(data_folder, name, schema_version, log, check_records=True):
+def quick_check(data_folder, name, schema_version, log, check_records=True, cancel=None):
     """Check backup structure only, never raising.
 
     File details cannot expose unreadable sectors or antivirus blocks while a
     file is read; only deep_check finds those failures.
     """
     with BACKUP_LOCK:
+        if cancel is not None and cancel.is_set():
+            return _verification_result(name, "quick check cancelled", cancelled=True)
         folder = _folder(data_folder)
         try:
             payload = _read_verified_list(folder, name)
@@ -270,22 +279,44 @@ def quick_check(data_folder, name, schema_version, log, check_records=True):
         except Exception:  # noqa: BLE001 - a check result must never escape
             return _verification_result(name, "backup details are damaged", damaged=("details",))
         if check_records:
+            if cancel is not None and cancel.is_set():
+                return _verification_result(name, "quick check cancelled", cancelled=True)
             records_path = os.path.join(folder, name)
             try:
                 expected = payload["records"]["file_sha256"]
-                if _hash_path(records_path) != expected and _hash_path(records_path) != expected:
-                    return _verification_result(name, "backup records are damaged", damaged=("records",))
+                first_hash = _hash_path(records_path, cancel)
+                if first_hash is None:
+                    return _verification_result(name, "quick check cancelled", cancelled=True)
+                if first_hash != expected:
+                    second_hash = _hash_path(records_path, cancel)
+                    if second_hash is None:
+                        return _verification_result(name, "quick check cancelled", cancelled=True)
+                    if second_hash != expected:
+                        return _verification_result(name, "backup records are damaged", damaged=("records",))
                 with _open_records_backup(records_path, payload["key_marker"]) as conn:
-                    if not launch_backup.check_backup_connection(conn, schema_version).ok:
+                    if cancel is not None:
+                        conn.set_progress_handler(cancel.is_set, _SQLITE_CANCEL_STEPS)
+                    checked = launch_backup.check_backup_connection(conn, schema_version)
+                    if cancel is not None and cancel.is_set():
+                        return _verification_result(name, "quick check cancelled", cancelled=True)
+                    if not checked.ok:
                         return _verification_result(name, "backup records are damaged", damaged=("records",))
             except FileNotFoundError:
+                if cancel is not None and cancel.is_set():
+                    return _verification_result(name, "quick check cancelled", cancelled=True)
                 return _verification_result(name, "backup records are missing", damaged=("records",))
             except OSError:
+                if cancel is not None and cancel.is_set():
+                    return _verification_result(name, "quick check cancelled", cancelled=True)
                 return _verification_result(name, "backup records are unreachable", unreachable=("records",))
             except Exception:  # noqa: BLE001 - a check result must never escape
+                if cancel is not None and cancel.is_set():
+                    return _verification_result(name, "quick check cancelled", cancelled=True)
                 return _verification_result(name, "backup records are damaged", damaged=("records",))
         damaged, unreachable, seen = [], [], set()
         for entry in payload["files"]:
+            if cancel is not None and cancel.is_set():
+                return _verification_result(name, "quick check cancelled", cancelled=True)
             object_name = entry["object"]
             if object_name in seen:
                 continue
@@ -298,6 +329,8 @@ def quick_check(data_folder, name, schema_version, log, check_records=True):
                 damaged.append(object_name)
             except OSError:
                 unreachable.append(object_name)
+            if cancel is not None and cancel.is_set():
+                return _verification_result(name, "quick check cancelled", cancelled=True)
         return _verification_result(name, "backup structure checked", damaged, unreachable)
 
 

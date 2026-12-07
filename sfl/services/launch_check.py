@@ -205,7 +205,10 @@ def _repair(api, folder, schema_version, name, cancel, before_backup, progress, 
             if newest is None:
                 return
             if newest != name:
-                checked = auto_backup.quick_check(folder, newest, schema_version, api._log, check_records=True)
+                checked = auto_backup.quick_check(folder, newest, schema_version, api._log, check_records=True,
+                                                  cancel=cancel)
+                if checked.cancelled:
+                    return
                 if checked.status != "damaged":
                     return
             held = _held_files(folder, newest)
@@ -245,8 +248,8 @@ def run(api, folder, schema_version, cancel=None, before_backup=None, progress=N
         name = auto_backup.newest_backup_name(folder, api._log)
         if name is None or _cancelled(cancel):
             return
-        quick = auto_backup.quick_check(folder, name, schema_version, api._log, check_records=True)
-        if _cancelled(cancel):
+        quick = auto_backup.quick_check(folder, name, schema_version, api._log, check_records=True, cancel=cancel)
+        if quick.cancelled or _cancelled(cancel):
             return
         if quick.status == "other_key":
             api._log("Newest automatic backup uses another key")
