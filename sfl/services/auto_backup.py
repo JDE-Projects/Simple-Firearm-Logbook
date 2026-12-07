@@ -213,7 +213,7 @@ def _list_timestamp(name, payload=None):
     return datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S").astimezone().timestamp()
 
 
-def newest_backup_name(data_folder, log):
+def newest_backup_name(data_folder, log, raise_on_scan_error=False):
     """Return the newest committed backup name, including unreadable lists."""
     folder = _folder(data_folder)
     candidates = []
@@ -221,6 +221,8 @@ def newest_backup_name(data_folder, log):
         names = os.listdir(folder) if os.path.isdir(folder) else []
     except OSError as error:
         log(f"Automatic backup lists could not be scanned ({describe_error(error)})")
+        if raise_on_scan_error:
+            raise
         return None
     for list_name in names:
         if not LIST_FILENAME_RE.fullmatch(list_name):
@@ -438,7 +440,7 @@ def deep_check(data_folder, name, log, cancel=None, time_limit=DEEP_CHECK_TIME_L
             # The progress file is disposable: losing it only restarts the pass.
             log(f"Automatic backup deep-check progress could not be saved ({describe_error(error)})")
 
-    stopped = False
+    stopped = gone = False
     try:
         while queue and not all(item in visited for item in queue):
             if clock() - started >= time_limit or bytes_read >= byte_limit:
@@ -514,6 +516,7 @@ def deep_check(data_folder, name, log, cancel=None, time_limit=DEEP_CHECK_TIME_L
             elif verdict == "gone":
                 # The backup was deleted mid-check: not damage, just stop.
                 stopped = True
+                gone = True
                 break
             else:
                 damaged.append("list")
@@ -526,7 +529,8 @@ def deep_check(data_folder, name, log, cancel=None, time_limit=DEEP_CHECK_TIME_L
     complete = not stopped and (not queue or all(item in visited for item in queue))
     if complete:
         queue, visited = [], []
-    save_progress()
+    if not gone:
+        save_progress()
     return _verification_result(name, "backup deep check complete" if complete else "backup deep check paused",
                                 damaged, unreachable, not_checked, pass_complete=complete)
 

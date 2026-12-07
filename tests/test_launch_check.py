@@ -190,6 +190,53 @@ def test_newest_changed_to_good_is_not_repaired(backup, monkeypatch):
     launch_check.run(api, str(folder), config.SCHEMA_VERSION)
 
 
+def test_newer_backup_with_recheck_object_is_replaced(backup, monkeypatch):
+    folder, _conn, saved, api = backup
+    recheck = "files/" + "a" * 64 + ".jpg"
+    calls = []
+    monkeypatch.setattr(auto_backup, "newest_backup_name", lambda *_: "newer.db")
+    monkeypatch.setattr(auto_backup, "quick_check", lambda *_args, **_kwargs: auto_backup.VerifyResult("good"))
+    monkeypatch.setattr(auto_backup, "_read_verified_list",
+                        lambda *_args: {"files": [{"object": recheck}]})
+    monkeypatch.setattr(launch_check, "_held_files", lambda *_args: set())
+    monkeypatch.setattr(launch_check, "_read_missing", lambda *_args: [])
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: calls.append(kwargs) or auto_backup.BackupResult(
+        True, "saved", "", name=saved.name))
+
+    launch_check._repair(api, str(folder), config.SCHEMA_VERSION, saved.name, None, None, None, (recheck,))
+
+    assert calls == [{"kind": "automatic", "force": True, "progress": None, "recheck": (recheck,)}]
+
+
+def test_unreadable_backups_folder_records_unchecked(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    backups_folder = str(folder / config.BACKUPS_DIRNAME)
+    real_listdir = auto_backup.os.listdir
+
+    def unreadable(path):
+        if str(path) == backups_folder:
+            raise OSError("blocked")
+        return real_listdir(path)
+
+    monkeypatch.setattr(auto_backup.os, "listdir", unreadable)
+
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+
+    assert launch_check.read_problem("unchecked", api._log) is not None
+
+
+def test_missing_backups_folder_records_nothing(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    backups_folder = str(folder / config.BACKUPS_DIRNAME)
+    real_isdir = auto_backup.os.path.isdir
+    monkeypatch.setattr(auto_backup.os.path, "isdir",
+                        lambda path: False if str(path) == backups_folder else real_isdir(path))
+
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+
+    assert launch_check.problems(api._log) == {"repair_failed": None, "files_missing": None, "unchecked": None}
+
+
 def test_cancel_and_no_backup_leave_records_unchanged(backup, monkeypatch):
     folder, _conn, _saved, api = backup
     launch_check.record_problem("unchecked", api._log)

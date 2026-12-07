@@ -210,7 +210,19 @@ def _repair(api, folder, schema_version, name, cancel, before_backup, progress, 
                 if checked.cancelled:
                     return
                 if checked.status != "damaged":
-                    return
+                    recheck_objects = {item for item in recheck
+                                       if isinstance(item, str) and auto_backup.OBJECT_RE.fullmatch(item)}
+                    if not recheck_objects:
+                        return
+                    try:
+                        payload = auto_backup._read_verified_list(
+                            os.path.join(folder, config.BACKUPS_DIRNAME), newest
+                        )
+                        newer_objects = {entry["object"] for entry in payload["files"]}
+                    except Exception:  # noqa: BLE001 - an unreadable list can't rule the copy out.
+                        newer_objects = None
+                    if newer_objects is not None and not recheck_objects & newer_objects:
+                        return
             held = _held_files(folder, newest)
             result = auto_backup.create_backup(
                 api._conn, folder, schema_version, api._log, kind="automatic", force=True, progress=progress,
@@ -245,7 +257,11 @@ def run(api, folder, schema_version, cancel=None, before_backup=None, progress=N
     try:
         if _cancelled(cancel):
             return
-        name = auto_backup.newest_backup_name(folder, api._log)
+        try:
+            name = auto_backup.newest_backup_name(folder, api._log, raise_on_scan_error=True)
+        except OSError:
+            record_problem("unchecked", api._log)
+            return
         if name is None or _cancelled(cancel):
             return
         quick = auto_backup.quick_check(folder, name, schema_version, api._log, check_records=True, cancel=cancel)
