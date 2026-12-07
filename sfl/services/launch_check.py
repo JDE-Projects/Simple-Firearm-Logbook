@@ -247,6 +247,9 @@ def run(api, folder, schema_version, cancel=None, before_backup=None, progress=N
         deep = auto_backup.deep_check(folder, name, api._log, cancel=cancel)
         if _cancelled(cancel) or deep.cancelled:
             return
+        if deep.not_checked:
+            # Count only: stored file names stay out of the debug log.
+            api._log(f"Launch backup check skipped {len(deep.not_checked)} online-only stored copies")
         if deep.status == "damaged" or deep.damaged:
             _repair(api, folder, schema_version, name, cancel, before_backup, progress, deep.damaged)
         elif deep.status == "unreachable" or deep.unreachable:

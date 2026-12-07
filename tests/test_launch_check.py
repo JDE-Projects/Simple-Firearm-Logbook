@@ -125,6 +125,23 @@ def test_online_only_files_still_clear_unchecked(backup, monkeypatch):
     assert launch_check.read_problem("unchecked", api._log) is None
 
 
+def test_online_only_skips_logged_as_count_without_names(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    monkeypatch.setattr(auto_backup, "deep_check", lambda *args, **kwargs: auto_backup.VerifyResult(
+        "good", not_checked=("files/secret-one.jpg", "files/secret-two.jpg"), pass_complete=True))
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+    assert "Launch backup check skipped 2 online-only stored copies" in api.logs
+    assert not any("secret" in line for line in api.logs)
+
+
+def test_no_online_only_skips_logs_nothing_about_them(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    monkeypatch.setattr(auto_backup, "deep_check", lambda *args, **kwargs: auto_backup.VerifyResult(
+        "good", pass_complete=True))
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+    assert not any("online-only" in line for line in api.logs)
+
+
 def test_unreadable_missing_list_after_saved_repair_is_not_a_failure(backup, monkeypatch):
     folder, _conn, saved, api = backup
     payload = auto_backup._read_list(str(folder / config.BACKUPS_DIRNAME / auto_backup._list_name(saved.name)))
