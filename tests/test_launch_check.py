@@ -216,6 +216,41 @@ def test_cancel_during_deep_check_changes_no_records(backup, monkeypatch):
     assert launch_check.read_problem("unchecked", api._log) is not None
 
 
+def test_run_cancelled_quick_check_records_nothing(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    launch_check.record_problem("unchecked", api._log)
+    before = launch_check.problems(api._log)
+    cancel = threading.Event()
+    original_hash = auto_backup._hash_path
+
+    def cancel_hash(path, event=None):
+        cancel.set()
+        return original_hash(path, event)
+
+    monkeypatch.setattr(auto_backup, "_hash_path", cancel_hash)
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *_args, **_kwargs: pytest.fail("must not repair"))
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION, cancel=cancel)
+    assert launch_check.problems(api._log) == before
+
+
+def test_repair_recheck_cancelled_does_not_repair(backup, monkeypatch):
+    folder, _conn, saved, api = backup
+    launch_check.record_problem("unchecked", api._log)
+    before = launch_check.problems(api._log)
+    cancel = threading.Event()
+
+    def cancelled_check(*_args, **kwargs):
+        assert kwargs["cancel"] is cancel
+        cancel.set()
+        return auto_backup.VerifyResult("good", cancelled=True)
+
+    monkeypatch.setattr(auto_backup, "newest_backup_name", lambda *_: "newer.db")
+    monkeypatch.setattr(auto_backup, "quick_check", cancelled_check)
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *_args, **_kwargs: pytest.fail("must not repair"))
+    launch_check._repair(api, str(folder), config.SCHEMA_VERSION, saved.name, cancel, None, None)
+    assert launch_check.problems(api._log) == before
+
+
 def test_create_backup_records_slowing_message_then_clears(backup):
     folder, conn, _saved, api = backup
     now = time.strftime("%Y%m%d-%H%M%S")

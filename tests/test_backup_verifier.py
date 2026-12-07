@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import sqlite3
 import threading
 
 import pytest
@@ -120,6 +121,107 @@ def test_11_quick_check_stat_permission_is_unreachable(tmp_path, monkeypatch):
     original = auto_backup.os.stat
     monkeypatch.setattr(auto_backup.os, "stat", lambda path: (_ for _ in ()).throw(PermissionError()) if str(path) == str(object_path) else original(path))
     assert str(object_path.relative_to(folder)).replace("\\", "/") in auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None).unreachable
+
+
+def test_quick_check_cancel_during_hash(tmp_path, monkeypatch):
+    name, folder = backup(tmp_path)
+    records_path = folder / name
+    records_path.write_bytes(records_path.read_bytes() + b"x" * (2 * 1024 * 1024))
+    cancel = threading.Event()
+    original_open = open
+
+    class Reader:
+        def __init__(self, source):
+            self.source = source
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.source.__exit__(*args)
+
+        def read(self, *args):
+            chunk = self.source.read(*args)
+            self.reads += 1
+            if self.reads == 1:
+                cancel.set()
+            return chunk
+
+    def open_records(path, mode="r", *args, **kwargs):
+        source = original_open(path, mode, *args, **kwargs)
+        return Reader(source) if str(path) == str(records_path) and mode == "rb" else source
+
+    monkeypatch.setattr(auto_backup, "open", open_records, raising=False)
+    result = auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None, cancel=cancel)
+    assert result.cancelled is True and result.damaged == () and result.unreachable == ()
+
+
+def test_quick_check_cancel_during_sqlite_check(tmp_path, monkeypatch):
+    name, _ = backup(tmp_path)
+    cancel = threading.Event()
+    real_check = auto_backup.launch_backup.check_backup_connection
+    interrupted = []
+
+    def checking(conn, schema_version):
+        cancel.set()
+        try:
+            return real_check(conn, schema_version)
+        except sqlite3.OperationalError as error:
+            interrupted.append(error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT)
+            raise
+
+    # The test database finishes its check in a few hundred SQLite steps, so
+    # test the cancel signal on every step to make the interruption certain.
+    monkeypatch.setattr(auto_backup, "_SQLITE_CANCEL_STEPS", 1)
+    monkeypatch.setattr(auto_backup.launch_backup, "check_backup_connection", checking)
+    result = auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None, cancel=cancel)
+    assert result.cancelled is True and result.damaged == () and result.unreachable == ()
+    assert interrupted == [True]
+
+
+def test_quick_check_failed_result_after_cancel_is_not_damage(tmp_path, monkeypatch):
+    name, _ = backup(tmp_path)
+    cancel = threading.Event()
+    real_check = auto_backup.launch_backup.check_backup_connection
+    finished = []
+
+    # The real check runs to completion, then a stop arrives and the check
+    # reports failure: the stop must win, so no repair is triggered.
+    def checking(conn, schema_version):
+        finished.append(real_check(conn, schema_version).ok)
+        cancel.set()
+        return auto_backup.launch_backup.BackupCheck(False, False, "integrity check failed")
+
+    monkeypatch.setattr(auto_backup.launch_backup, "check_backup_connection", checking)
+    result = auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None, cancel=cancel)
+    assert finished == [True]
+    assert result.cancelled is True and result.damaged == () and result.unreachable == ()
+
+
+def test_quick_check_cancel_during_file_loop(tmp_path, monkeypatch):
+    name, folder = backup(tmp_path)
+    object_path = folder / _payload(folder / auto_backup._list_name(name))["files"][0]["object"]
+    cancel = threading.Event()
+    original_stat = auto_backup.os.stat
+
+    def stat(path):
+        result = original_stat(path)
+        if str(path) == str(object_path):
+            cancel.set()
+        return result
+
+    monkeypatch.setattr(auto_backup.os, "stat", stat)
+    result = auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None,
+                                     check_records=False, cancel=cancel)
+    assert result.cancelled is True and result.damaged == () and result.unreachable == ()
+
+
+def test_quick_check_without_cancel_unchanged(tmp_path):
+    name, _ = backup(tmp_path)
+    for cancel in (None, threading.Event()):
+        result = auto_backup.quick_check(tmp_path, name, config.SCHEMA_VERSION, lambda _: None, cancel=cancel)
+        assert result.status == "good" and result.cancelled is False
 
 
 def test_12_deep_check_good_hashes_every_object_once(tmp_path, monkeypatch):
