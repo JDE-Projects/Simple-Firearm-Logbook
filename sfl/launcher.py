@@ -77,7 +77,7 @@ def _set_backing_up_overlay(win, show, text=None):
         pass
 
 
-def _backup_progress(win, state, first_backup):
+def _backup_progress(win, state, first_backup, working_text="Backing up your photos and documents..."):
     """Return a throttled copy-progress callback for the backing-up cover."""
     last_sent = 0.0
 
@@ -91,7 +91,7 @@ def _backup_progress(win, state, first_backup):
         if not total:
             return
         if first_backup:
-            prefix = "Finishing the backup, then closing..." if state.get("close_requested") else "Backing up your photos and documents..."
+            prefix = "Finishing the backup, then closing..." if state.get("close_requested") else working_text
         else:
             prefix = "Backing up..."
         _set_backing_up_overlay(win, True, f"{prefix} {copied} of {total}")
@@ -152,11 +152,11 @@ def _run_launch_backup_check(win, api, folder, description, state):
             if state["cancel"].is_set() or state.get("close_requested"):
                 return False
             state["phase"] = "repair"
-            _set_backing_up_overlay(win, True, "Backing up your photos and documents...")
+            _set_backing_up_overlay(win, True, launch_check.REPAIR_COVER_TEXT)
             return True
 
         launch_check.run(api, folder, description.schema_version, state["cancel"], before_backup,
-                         _backup_progress(win, state, True))
+                         _backup_progress(win, state, True, launch_check.REPAIR_COVER_TEXT))
     except Exception as error:  # noqa: BLE001 - launch must survive backup-check trouble.
         api._log(f"Launch backup check failed ({describe_error(error)})")
     finally:

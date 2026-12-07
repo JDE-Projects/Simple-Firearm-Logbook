@@ -35,7 +35,7 @@ _PLAIN_NAME_RE = re.compile(r"^[^\\/:]+\Z")
 _REPARSE_POINT = getattr(stat_module, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 FAILED_BACKUP_MESSAGE = "The last automatic backup couldn't be saved. The app will try again the next time it opens or closes."
 CLEANUP_PROBLEM_MESSAGE = "Old automatic backups couldn't be cleaned up, so they may be using extra space."
-DAMAGED_LIST_CLEANUP_MESSAGE = "A damaged automatic backup is stopping old backups from being cleaned up, so they may be using extra space."
+DAMAGED_LIST_CLEANUP_MESSAGE = "A damaged automatic backup is slowing cleanup of old backups. It will be removed automatically when it ages out."
 DELETE_PROBLEM_MESSAGE = "Some automatic backups couldn't be deleted."
 DELETE_ERROR = "Some automatic backups couldn't be deleted. The app will try again during its next cleanup."
 DEEP_CHECK_TIME_LIMIT_S = 60
@@ -225,7 +225,7 @@ def newest_backup_name(data_folder, log):
             log(f"Automatic backup list could not be read ({describe_error(error)})")
             try:
                 candidates.append((_list_timestamp(name), name))
-            except ValueError:
+            except (ValueError, OverflowError, OSError):  # Windows rejects far-future dates with OSError.
                 log("Automatic backup list name has an invalid timestamp")
     return max(candidates, default=(None, None))[1]
 
@@ -894,6 +894,9 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 record_problem(message, log)
             else:
                 clear_problem(log)
+            if not missing:
+                from sfl.services import launch_check
+                launch_check.clear_problem("files_missing", log)
             return result
         except Exception as error:  # noqa: BLE001 - a backup failure must not escape
             detail = f"Automatic backup could not be saved ({describe_error(error)})"
@@ -990,7 +993,7 @@ def select_kept(backups, now, protected=()):
 
 
 def cleanup(data_folder, log, protected=()):
-    """Prune committed backup sets, then unreferenced stored objects only.
+    """Prune committed backup sets, then unreferenced stored objects when safe.
     Holds BACKUP_LOCK so it never clears a backup still being written."""
     with BACKUP_LOCK:
         return _cleanup_locked(data_folder, log, protected)
@@ -1011,18 +1014,27 @@ def _cleanup_locked(data_folder, log, protected):
         if record:
             protected = set(protected) | set(record.get("protected_backups", ()))
         warnings.extend(_clear_leftovers(folder, log))
-        lists = []
+        lists, unreadable = [], []
         for name in os.listdir(folder):
             if LIST_FILENAME_RE.fullmatch(name):
+                db_name = os.path.splitext(name)[0] + ".db"
                 try:
-                    lists.append((os.path.splitext(name)[0] + ".db", _read_list(os.path.join(folder, name))))
-                except Exception as error:  # noqa: BLE001 - an unreadable list blocks cleanup
-                    detail = f"Automatic backup cleanup skipped: list could not be read ({describe_error(error)})"
+                    lists.append((db_name, _read_list(os.path.join(folder, name))))
+                except Exception as error:  # noqa: BLE001 - unreadable lists remain eligible by file-name date.
+                    detail = f"Automatic backup list could not be read; it will age out by its file-name date ({describe_error(error)})"
                     log(detail)
-                    return BackupResult(True, "cleanup_skipped", detail, (detail,), failure_kind="damaged_list")
+                    unreadable.append((db_name, detail))
         now = datetime.datetime.now().astimezone()
-        keep = select_kept([(name, payload["created_at"]) for name, payload in lists], now, protected)
-        for name, _ in lists:
+        retention = [(name, payload["created_at"]) for name, payload in lists]
+        invalid_dates = set()
+        for name, _detail in unreadable:
+            try:
+                retention.append((name, datetime.datetime.fromtimestamp(_list_timestamp(name), now.tzinfo).isoformat()))
+            except (ValueError, OverflowError, OSError):
+                # Windows rejects far-future dates with OSError; never delete what can't be dated.
+                invalid_dates.add(name)
+        keep = select_kept(retention, now, set(protected) | invalid_dates)
+        for name, _ in lists + unreadable:
             if name not in keep:
                 _remove(os.path.join(folder, _list_name(name)), log, warnings)
                 _remove(os.path.join(folder, name), log, warnings)
@@ -1031,10 +1043,14 @@ def _cleanup_locked(data_folder, log, protected):
         referenced = {entry["object"].split("/", 1)[1] for _, payload in remaining for entry in payload["files"]
                       if isinstance(entry, dict) and OBJECT_RE.fullmatch(entry.get("object", ""))}
         objects = _files_folder(folder)
-        if os.path.isdir(objects):
+        kept_unreadable = [detail for name, detail in unreadable if name in keep]
+        if os.path.isdir(objects) and not kept_unreadable:
             for name in os.listdir(objects):
                 if (OBJECT_FILENAME_RE.fullmatch(name) or TMP_FILENAME_RE.fullmatch(name)) and name not in referenced:
                     _remove(os.path.join(objects, name), log, warnings)
+        if kept_unreadable:
+            return BackupResult(True, "cleaned", "cleanup complete", tuple(warnings + kept_unreadable),
+                                failure_kind="damaged_list")
         return BackupResult(True, "cleaned", "cleanup complete", tuple(warnings))
     except Exception as error:  # noqa: BLE001 - cleanup must not escape
         detail = f"Automatic backup cleanup failed ({describe_error(error)})"

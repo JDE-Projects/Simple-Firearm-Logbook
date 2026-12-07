@@ -7,11 +7,26 @@ from sfl import config, prefs, storage
 from sfl.debug_log import describe_error
 from sfl.services import auto_backup
 
-REPAIR_FAILED_MESSAGE = "Your newest automatic backup is damaged and a replacement couldn't be made. Your logbook has not been changed."
-FILES_MISSING_MESSAGE = "A damaged automatic backup was replaced, but some photos or documents are missing from your data folder, so the new backup doesn't include them."
+REPAIR_FAILED_MESSAGE = ("Your newest automatic backup is damaged, and the app couldn't make a good replacement. "
+                         "Your logbook has not been changed. A failing drive, antivirus software, or a sync tool "
+                         "such as OneDrive changing the backups folder is the usual cause.")
+FILES_MISSING_MESSAGE = ("A damaged automatic backup was replaced, but some photos or documents were already missing "
+                         "from the app's folder, so the replacement doesn't include them. A backup zip you manually "
+                         "saved earlier may still have them.")
+REPAIR_COVER_TEXT = "Replacing a damaged backup. Your logbook is fine..."
 UNCHECKED_MESSAGE = "Your newest backup couldn't be checked. The app will try again next time it opens."
 
 _CAUSES = ("repair_failed", "files_missing", "unchecked")
+# A dismissed repair-failure bar comes back after this many days while the
+# repair keeps failing, so a lasting problem is never hidden for good.
+REMIND_AFTER_DAYS = 7
+# Problems whose save to preferences failed, kept for this run so the warning
+# still shows. Only touched from the launch check and bridge calls.
+_unsaved = {}
+
+
+def _now():
+    return datetime.datetime.now().astimezone()
 
 
 def _read_all(log):
@@ -23,40 +38,79 @@ def _read_all(log):
         return {}
 
 
+def _well_formed(cause, record):
+    if not isinstance(record, dict) or not isinstance(record.get("at"), str):
+        return False
+    return cause != "repair_failed" or isinstance(record.get("dismissed"), bool)
+
+
 def read_problem(cause, log):
     """Return one well-formed launch-check problem, if it exists."""
     if cause not in _CAUSES:
         return None
-    record = _read_all(log).get(cause)
-    if not isinstance(record, dict) or not isinstance(record.get("at"), str):
-        return None
-    if cause == "repair_failed" and not isinstance(record.get("dismissed"), bool):
-        return None
-    return dict(record)
+    record = _unsaved.get(cause)
+    if record is None:
+        record = _read_all(log).get(cause)
+    return dict(record) if _well_formed(cause, record) else None
 
 
-def record_problem(cause, log, dismissed=False):
-    """Remember one launch-check issue, best effort."""
+def warning_due(record, now=None):
+    """True when a repair-failure record should show the main-screen bar."""
+    if record is None:
+        return False
+    if not record.get("dismissed"):
+        return True
+    try:
+        dismissed_at = datetime.datetime.fromisoformat(record["dismissed_at"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    if dismissed_at.tzinfo is None:
+        return True
+    return (now or _now()) - dismissed_at >= datetime.timedelta(days=REMIND_AFTER_DAYS)
+
+
+def _save_records(saved, records, log):
+    if records:
+        saved["backup_check"] = records
+    else:
+        saved.pop("backup_check", None)
+    return bool(prefs.save_prefs(saved, log))
+
+
+def record_problem(cause, log):
+    """Remember one launch-check issue. A failed save is kept for this run."""
     if cause not in _CAUSES:
         return
+    record = {"at": _now().isoformat(timespec="seconds")}
     try:
         saved = prefs.load_prefs(log)
         records = saved.get("backup_check")
         records = dict(records) if isinstance(records, dict) else {}
-        record = {"at": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
         if cause == "repair_failed":
-            record["dismissed"] = bool(dismissed)
+            # A repeat failure keeps an earlier dismissal and its date, so the
+            # bar returns on the weekly reminder rather than every launch.
+            previous = _unsaved.get(cause) or records.get(cause)
+            previous = previous if _well_formed(cause, previous) else {}
+            record["dismissed"] = bool(previous.get("dismissed"))
+            if record["dismissed"] and isinstance(previous.get("dismissed_at"), str):
+                record["dismissed_at"] = previous["dismissed_at"]
         records[cause] = record
-        saved["backup_check"] = records
-        prefs.save_prefs(saved, log)
+        if _save_records(saved, records, log):
+            _unsaved.pop(cause, None)
+            return
+        log("Launch backup check problem could not be saved (settings save failed)")
     except Exception as error:  # noqa: BLE001 - preferences must not stop the checker.
         log(f"Launch backup check problem could not be saved ({describe_error(error)})")
+    if cause == "repair_failed":
+        record.setdefault("dismissed", False)
+    _unsaved[cause] = record
 
 
 def clear_problem(cause, log):
     """Clear one launch-check issue, best effort."""
     if cause not in _CAUSES:
         return
+    _unsaved.pop(cause, None)
     try:
         saved = prefs.load_prefs(log)
         records = saved.get("backup_check")
@@ -64,32 +118,33 @@ def clear_problem(cause, log):
             return
         records = dict(records)
         records.pop(cause, None)
-        if records:
-            saved["backup_check"] = records
-        else:
-            saved.pop("backup_check", None)
-        prefs.save_prefs(saved, log)
+        if not _save_records(saved, records, log):
+            log("Launch backup check problem could not be cleared (settings save failed)")
     except Exception as error:  # noqa: BLE001 - preferences must not stop the checker.
         log(f"Launch backup check problem could not be cleared ({describe_error(error)})")
 
 
 def dismiss_problem(log):
-    """Dismiss the repair-failure bar while retaining its original record."""
+    """Dismiss the repair-failure bar, remembering when. False when it couldn't be saved."""
+    stamp = _now().isoformat(timespec="seconds")
+    if "repair_failed" in _unsaved:
+        # Preferences already refused this record; hide it for this run only.
+        _unsaved["repair_failed"] = dict(_unsaved["repair_failed"], dismissed=True, dismissed_at=stamp)
+        return True
     try:
         saved = prefs.load_prefs(log)
         records = saved.get("backup_check")
-        if not isinstance(records, dict) or not isinstance(records.get("repair_failed"), dict):
-            return
+        if not isinstance(records, dict) or not _well_formed("repair_failed", records.get("repair_failed")):
+            return True
         records = dict(records)
-        record = dict(records["repair_failed"])
-        if not isinstance(record.get("at"), str):
-            return
-        record["dismissed"] = True
-        records["repair_failed"] = record
-        saved["backup_check"] = records
-        prefs.save_prefs(saved, log)
+        records["repair_failed"] = dict(records["repair_failed"], dismissed=True, dismissed_at=stamp)
+        if _save_records(saved, records, log):
+            return True
+        log("Launch backup check problem could not be dismissed (settings save failed)")
+        return False
     except Exception as error:  # noqa: BLE001 - preferences must not stop the checker.
         log(f"Launch backup check problem could not be dismissed ({describe_error(error)})")
+        return False
 
 
 def clear_all_problems(log):

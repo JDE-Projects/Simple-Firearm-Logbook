@@ -1,4 +1,5 @@
 """Tests for automatic-backup quick and deep verification."""
+import datetime
 import json
 import os
 import threading
@@ -285,12 +286,13 @@ def test_24_create_backup_verification_failure_skips_cleanup(tmp_path, monkeypat
         conn.close()
 
 
-def test_25_cleanup_unreadable_list_reports_damage(tmp_path):
+def test_25_cleanup_unreadable_list_reports_damage_while_kept(tmp_path):
     folder = tmp_path / "backups"
     folder.mkdir()
-    (folder / "SFL_Auto_20260101-000000-aaaa.json").write_text("bad", encoding="utf-8")
+    stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+    (folder / f"SFL_Auto_{stamp}-aaaa.json").write_text("bad", encoding="utf-8")
     result = auto_backup.cleanup(tmp_path, lambda _: None)
-    assert result.status == "cleanup_skipped" and result.failure_kind == "damaged_list" and result.warnings
+    assert result.status == "cleaned" and result.failure_kind == "damaged_list" and result.warnings
 
 
 def test_26_delete_all_removes_progress_files(tmp_path):
