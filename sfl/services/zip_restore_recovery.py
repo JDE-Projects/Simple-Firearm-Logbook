@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import time
 import uuid
 
 from sfl import config
@@ -48,6 +49,18 @@ def write_record(folder, record):
         file.flush()
         os.fsync(file.fileno())
     os.replace(temporary, path)
+
+
+def replace_with_retry(src, dst, sleep=time.sleep):
+    # Antivirus or an indexer can briefly hold a just-written file open on Windows.
+    for delay in (0.1, 0.2, 0.3, 0.4, 0.5, 0.5):
+        try:
+            return os.replace(src, dst)
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in {5, 32, 33}:
+                raise
+            sleep(delay)
+    return os.replace(src, dst)
 
 
 def _valid_record(record):
@@ -143,7 +156,7 @@ def undo(folder, record):
         if _exists_kind(live, kind) and flags["staged"] and (not flags["live"] or _exists_kind(original, kind)):
             if _present(staged):
                 return False
-            os.replace(live, staged)
+            replace_with_retry(live, staged)
         elif _present(live) and not _exists_kind(live, kind):
             return False
     # Then put originals back.  A live original means a previous recovery completed this part.
@@ -153,7 +166,7 @@ def undo(folder, record):
         if _exists_kind(original, kind):
             if _present(live):
                 return False
-            os.replace(original, live)
+            replace_with_retry(original, live)
         elif flags["live"] and not _exists_kind(live, kind):
             return False
         elif _present(original):

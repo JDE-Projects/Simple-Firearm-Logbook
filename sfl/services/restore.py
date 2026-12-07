@@ -386,11 +386,11 @@ def restore_commit(staging_dir, log, protected_backups=()):
         for name, filename, _kind in zip_restore_recovery.PARTS:
             live = os.path.join(base, filename)
             if record["parts"][name]["live"]:
-                os.replace(live, os.path.join(aside_dir, filename))
+                zip_restore_recovery.replace_with_retry(live, os.path.join(aside_dir, filename))
         for name, filename, _kind in zip_restore_recovery.PARTS:
             staged = os.path.join(staging_dir, filename)
             if record["parts"][name]["staged"]:
-                os.replace(staged, os.path.join(base, filename))
+                zip_restore_recovery.replace_with_retry(staged, os.path.join(base, filename))
         record = {**record, "stage": "swapped"}
         zip_restore_recovery.write_record(base, record)
         completion = zip_restore_recovery.complete_swapped(base, record)

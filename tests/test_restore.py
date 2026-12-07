@@ -706,6 +706,55 @@ def test_commit_undo_with_failed_cleanup_reports_unchanged(tmp_path, monkeypatch
     assert not staging.exists()
 
 
+def test_restore_commit_retries_a_held_live_database_move(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    original_retry = zip_restore_recovery.replace_with_retry
+    original_replace = zip_restore_recovery.os.replace
+    attempts = 0
+
+    def without_wait(src, dst):
+        return original_retry(src, dst, sleep=lambda _: None)
+
+    def held_once(src, dst):
+        nonlocal attempts
+        if str(src) == str(tmp_path / config.DB_FILENAME):
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError(13, "file is held open", None, 32)
+        return original_replace(src, dst)
+
+    monkeypatch.setattr(zip_restore_recovery, "replace_with_retry", without_wait)
+    monkeypatch.setattr(zip_restore_recovery.os, "replace", held_once)
+
+    result = restore_commit(str(staging), lambda _: None)
+
+    assert result["ok"] is True
+    assert attempts == 2
+    assert _crash_restore_contents(tmp_path) == ("new", b"new-photo", b"new-document")
+
+
+def test_restore_commit_rolls_back_when_a_move_remains_held(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    original_retry = zip_restore_recovery.replace_with_retry
+    original_replace = zip_restore_recovery.os.replace
+
+    def without_wait(src, dst):
+        return original_retry(src, dst, sleep=lambda _: None)
+
+    def always_held(src, dst):
+        if str(src) == str(staging / config.DB_FILENAME):
+            raise PermissionError(13, "file is held open", None, 32)
+        return original_replace(src, dst)
+
+    monkeypatch.setattr(zip_restore_recovery, "replace_with_retry", without_wait)
+    monkeypatch.setattr(zip_restore_recovery.os, "replace", always_held)
+
+    result = restore_commit(str(staging), lambda _: None)
+
+    assert result == {"ok": False, "error": "Couldn't restore the backup. Your logbook was not changed."}
+    assert _crash_restore_contents(tmp_path) == ("old", b"old-photo", b"old-document")
+
+
 def test_api_finally_keeps_a_recorded_staging_folder(tmp_path, monkeypatch):
     staging = tmp_path / ".sfl_zip_restore_stage-a1b2c3d4"
     staging.mkdir()

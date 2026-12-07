@@ -7,7 +7,14 @@ export default async function restoreAutomatic(helpers) {
   await waitFor("typeof api === 'function' && api() && typeof api().restore_stage_automatic === 'function'", 10000);
   check("the fixture created an automatic backup", fixture.ok === true && !!fixture.backup_name, JSON.stringify(fixture));
 
+  // The window sometimes drops this run's first click even with the page
+  // loaded and the menu free, so click once more if File hasn't opened.
+  // Never click an open menu again: that would close it.
+  const fileOpen = "document.getElementById('menu-dropdown-file').classList.contains('open')";
   await click("#menu-file");
+  const openedFirst = await waitFor(fileOpen, 2000).then(() => true, () => false);
+  if (!openedFirst && !(await evaluate(fileOpen))) await click("#menu-file");
+  await waitFor(fileOpen, 5000);
   await click('[data-menu-item="restore"]');
   await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
   const row = `[data-backup-name="${fixture.backup_name}"]`;

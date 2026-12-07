@@ -436,6 +436,7 @@ def test_29_deep_check_backup_deleted_mid_check_is_not_damage(tmp_path, monkeypa
     monkeypatch.setattr(auto_backup, "_deep_hash", delete_backup)
     result = auto_backup.deep_check(tmp_path, name, lambda _: None)
     assert result.status == "good" and not result.damaged and not result.pass_complete
+    assert not (folder / auto_backup.DEEP_CHECK_PROGRESS_NAME).exists()
 
 
 def test_30_deep_check_object_vanishing_after_read_is_damage(tmp_path, monkeypatch):

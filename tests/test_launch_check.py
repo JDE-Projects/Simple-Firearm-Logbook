@@ -190,6 +190,53 @@ def test_newest_changed_to_good_is_not_repaired(backup, monkeypatch):
     launch_check.run(api, str(folder), config.SCHEMA_VERSION)
 
 
+def test_newer_backup_with_recheck_object_is_replaced(backup, monkeypatch):
+    folder, _conn, saved, api = backup
+    recheck = "files/" + "a" * 64 + ".jpg"
+    calls = []
+    monkeypatch.setattr(auto_backup, "newest_backup_name", lambda *_: "newer.db")
+    monkeypatch.setattr(auto_backup, "quick_check", lambda *_args, **_kwargs: auto_backup.VerifyResult("good"))
+    monkeypatch.setattr(auto_backup, "_read_verified_list",
+                        lambda *_args: {"files": [{"object": recheck}]})
+    monkeypatch.setattr(launch_check, "_held_files", lambda *_args: set())
+    monkeypatch.setattr(launch_check, "_read_missing", lambda *_args: [])
+    monkeypatch.setattr(auto_backup, "create_backup", lambda *args, **kwargs: calls.append(kwargs) or auto_backup.BackupResult(
+        True, "saved", "", name=saved.name))
+
+    launch_check._repair(api, str(folder), config.SCHEMA_VERSION, saved.name, None, None, None, (recheck,))
+
+    assert calls == [{"kind": "automatic", "force": True, "progress": None, "recheck": (recheck,)}]
+
+
+def test_unreadable_backups_folder_records_unchecked(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    backups_folder = str(folder / config.BACKUPS_DIRNAME)
+    real_listdir = auto_backup.os.listdir
+
+    def unreadable(path):
+        if str(path) == backups_folder:
+            raise OSError("blocked")
+        return real_listdir(path)
+
+    monkeypatch.setattr(auto_backup.os, "listdir", unreadable)
+
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+
+    assert launch_check.read_problem("unchecked", api._log) is not None
+
+
+def test_missing_backups_folder_records_nothing(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    backups_folder = str(folder / config.BACKUPS_DIRNAME)
+    real_isdir = auto_backup.os.path.isdir
+    monkeypatch.setattr(auto_backup.os.path, "isdir",
+                        lambda path: False if str(path) == backups_folder else real_isdir(path))
+
+    launch_check.run(api, str(folder), config.SCHEMA_VERSION)
+
+    assert launch_check.problems(api._log) == {"repair_failed": None, "files_missing": None, "unchecked": None}
+
+
 def test_cancel_and_no_backup_leave_records_unchanged(backup, monkeypatch):
     folder, _conn, _saved, api = backup
     launch_check.record_problem("unchecked", api._log)
@@ -381,30 +428,48 @@ def test_later_good_save_drops_memory_copy(prefs_only, monkeypatch):
 
 
 def test_record_problem_concurrent_with_theme_save_keeps_both(prefs_only, monkeypatch):
-    entered_save = threading.Event()
-    release_save = threading.Event()
-    theme_started = threading.Event()
+    second_waiting = threading.Event()
+    first_updating = threading.Event()
     theme_result = {}
-    real_save = launch_check.prefs.save_prefs
 
-    def blocking_save(data, log=None):
-        if not entered_save.is_set():
-            entered_save.set()
-            assert release_save.wait(timeout=2)
-        return real_save(data, log)
+    class WaitingLock:
+        def __init__(self, lock):
+            self._lock = lock
+            self._first_thread = None
+
+        def __enter__(self):
+            current = threading.get_ident()
+            if self._first_thread is None:
+                self._first_thread = current
+            elif current != self._first_thread:
+                second_waiting.set()
+            return self._lock.__enter__()
+
+        def __exit__(self, *args):
+            return self._lock.__exit__(*args)
+
+    monkeypatch.setattr(launch_check.prefs, "_LOCK", WaitingLock(launch_check.prefs._LOCK))
+
+    real_update = launch_check.prefs.update_prefs
+
+    def waiting_update(mutate, log):
+        def wait_for_theme(data):
+            result = mutate(data)
+            first_updating.set()
+            assert second_waiting.wait(timeout=2)
+            return result
+
+        return real_update(wait_for_theme, log)
 
     def save_theme():
-        theme_started.set()
         theme_result.update(settings.save_theme(QUIET, "light"))
 
-    monkeypatch.setattr(launch_check.prefs, "save_prefs", blocking_save)
+    monkeypatch.setattr(launch_check.prefs, "update_prefs", waiting_update)
     problem_thread = threading.Thread(target=launch_check.record_problem, args=("unchecked", QUIET))
     problem_thread.start()
-    assert entered_save.wait(timeout=2)
+    assert first_updating.wait(timeout=2)
     theme_thread = threading.Thread(target=save_theme)
     theme_thread.start()
-    assert theme_started.wait(timeout=2)
-    release_save.set()
     problem_thread.join(timeout=2)
     theme_thread.join(timeout=2)
 
