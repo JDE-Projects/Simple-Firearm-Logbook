@@ -157,7 +157,7 @@ def test_reused_copy_same_size_damage_is_repaired(tmp_path):
         object_path = folder / first_object
         object_path.write_bytes(b"wrong-one")
 
-        assert _save(conn, tmp_path, force=True).ok
+        assert _save(conn, tmp_path, force=True, recheck=[first_object]).ok
 
         assert auto_backup._hash_path(object_path) == object_path.name.split(".", 1)[0]
         assert _payload(_lists(folder)[0])["files"][0]["object"] == first_object
@@ -209,7 +209,7 @@ def test_live_change_with_same_size_and_time_keeps_old_copy(tmp_path):
         live.write_bytes(b"photo-two")
         os.utime(live, ns=(original.st_atime_ns, original.st_mtime_ns))
 
-        saved = _save(conn, tmp_path, force=True)
+        saved = _save(conn, tmp_path, force=True, recheck=[old_object])
         assert saved.ok
 
         new_payload = _payload(folder / auto_backup._list_name(saved.name))
@@ -232,7 +232,8 @@ def test_unrepairable_copy_fails_backup_and_skips_pruning(tmp_path, monkeypatch)
         monkeypatch.setattr(auto_backup, "_copy_object", lambda *_: (_ for _ in ()).throw(OSError("blocked")))
         monkeypatch.setattr(auto_backup, "cleanup", lambda *args: calls.append(args))
 
-        result = auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, logs.append, force=True)
+        result = auto_backup.create_backup(conn, str(tmp_path), config.SCHEMA_VERSION, logs.append, force=True,
+                                           recheck=[f"files/{object_path.name}"])
 
         assert not result.ok
         assert calls == []
@@ -835,6 +836,60 @@ def test_new_files_are_read_once_and_stored_by_fingerprint(tmp_path, monkeypatch
                          hashlib.sha256(b"attachment-one").hexdigest() + ".pdf": b"attachment-one"}
         live = {str(tmp_path / photo), str(tmp_path / attachment)}
         assert not [path for path in hashed if path in live]
+    finally:
+        conn.close()
+
+
+def test_reused_copy_is_not_read_on_save(tmp_path, monkeypatch):
+    conn, photo, attachment = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        hashed = []
+        original_hash = auto_backup._hash_path
+        monkeypatch.setattr(auto_backup, "_hash_path", lambda path: hashed.append(str(path)) or original_hash(path))
+
+        assert _save(conn, tmp_path, force=True).ok
+
+        excluded = {str(item) for item in _stored_files(tmp_path)} | {str(tmp_path / photo), str(tmp_path / attachment)}
+        assert not excluded & set(hashed)
+    finally:
+        conn.close()
+
+
+def test_unflagged_same_size_damage_is_left_for_deep_check(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        object_name = _photo_object(folder)
+        object_path = folder / object_name
+        object_path.write_bytes(b"wrong-one")
+
+        saved = _save(conn, tmp_path, force=True)
+
+        assert saved.ok
+        assert object_path.read_bytes() == b"wrong-one"
+        checked = auto_backup.deep_check(str(tmp_path), saved.name, lambda _: None,
+                                         time_limit=60, byte_limit=10**9)
+        assert object_name in checked.damaged
+    finally:
+        conn.close()
+
+
+def test_reused_copy_wrong_size_is_copied_again(tmp_path):
+    conn, _, _ = _setup(tmp_path)
+    try:
+        assert _save(conn, tmp_path).ok
+        folder = tmp_path / "backups"
+        object_path = folder / _photo_object(folder)
+        object_path.write_bytes(b"wrong")
+        conn.execute("UPDATE firearms SET make = 'Changed'")
+        conn.commit()
+
+        assert _save(conn, tmp_path).ok
+
+        assert object_path.read_bytes() == b"photo-one"
+        assert auto_backup._hash_path(object_path) == object_path.name.split(".", 1)[0]
     finally:
         conn.close()
 
