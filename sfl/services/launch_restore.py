@@ -87,17 +87,24 @@ def _backup_timestamp(name: str) -> str:
     return f"{parts[1]}-{parts[2]}"
 
 
-def _format_backup_date(timestamp: str) -> str:
-    value = datetime.datetime.strptime(timestamp, "%Y%m%d-%H%M%S").astimezone()
+def _format_backup_date(timestamp: str) -> str | None:
+    """Return the backup's date for display, or None when it can't be read."""
+    try:
+        value = datetime.datetime.strptime(timestamp, "%Y%m%d-%H%M%S").astimezone()
+    except (ValueError, OverflowError, OSError):  # Windows rejects far-future dates with OSError.
+        return None
     hour = value.strftime("%I").lstrip("0") or "0"
     return f"{value.strftime('%B')} {value.day}, {value.year} at {hour}:{value.strftime('%M %p')}"
 
 
 def _notice(folder: str, record: dict) -> str:
+    date = _format_backup_date(record["backup_timestamp"])
+    if date is None:
+        restored = "restored from an automatic backup.\n\nChanges made after that backup were lost.\n\n"
+    else:
+        restored = f"restored from the automatic backup made on {date}.\n\nChanges made after that time were lost.\n\n"
     return (
-        "Your logbook's data file was damaged, so it was restored from the automatic backup made on "
-        f"{_format_backup_date(record['backup_timestamp'])}.\n\n"
-        "Changes made after that time were lost.\n\n"
+        f"Your logbook's data file was damaged, so it was {restored}"
         "The damaged file was kept here in case it's needed:\n"
         f"{_path(folder, record['kept_name'])}\n\n"
         "Photos and documents added after the backup are still in the data folder but are no longer "

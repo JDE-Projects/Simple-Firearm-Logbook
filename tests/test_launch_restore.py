@@ -668,3 +668,14 @@ def test_legacy_backup_still_restores_with_protected_storage(tmp_path, protected
     assert protected_storage.restored_markers == []
     assert result.conn.execute("SELECT log_number FROM firearms").fetchone()[0] == "backup"
     result.conn.close()
+
+
+@pytest.mark.parametrize("stamp", ["20261327-090500", "99991231-235959"], ids=["impossible-month", "out-of-range-year"])
+def test_notice_without_readable_backup_date(stamp):
+    record = {"backup_timestamp": stamp, "kept_name": "simple_firearm_logbook.damaged-20261207-090500-0123abcd.db"}
+
+    notice = launch_restore._notice("folder", record)
+
+    assert "restored from an automatic backup.\n\nChanges made after that backup were lost." in notice
+    assert stamp not in notice
+    assert os.path.join("folder", record["kept_name"]) in notice
