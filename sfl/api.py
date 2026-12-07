@@ -164,7 +164,7 @@ class Api:
         self._show_launch_notice(window, message)
 
     def backup_damage_advice(self):
-        return "Copy your data folder to another drive, then try opening the app again."
+        return "Save a backup to another drive to keep a safe copy until this is fixed."
 
     def _show_backup_warning(self, window):
         try:
@@ -197,7 +197,7 @@ class Api:
     def get_backup_warning(self):
         try:
             problem = launch_check.read_problem("repair_failed", self._log)
-            if problem is None or problem.get("dismissed"):
+            if not launch_check.warning_due(problem):
                 return {"warning": None}
             return {"warning": {"message": launch_check.REPAIR_FAILED_MESSAGE,
                                 "advice": self.backup_damage_advice(), "at": problem["at"]}}
@@ -208,11 +208,14 @@ class Api:
     def dismiss_backup_warning(self):
         try:
             if launch_check.read_problem("repair_failed", self._log) is not None:
-                launch_check.dismiss_problem(self._log)
+                if not launch_check.dismiss_problem(self._log):
+                    return {"ok": False,
+                            "error": "Couldn't hide this warning. It will show again next time the app opens."}
             return {"ok": True}
         except Exception as error:  # noqa: BLE001 - bridge calls must not escape.
             self._log(f"Backup warning could not be dismissed ({describe_error(error)})")
-            return {"ok": False}
+            return {"ok": False,
+                    "error": "Couldn't hide this warning. It will show again next time the app opens."}
 
     def set_conn(self, conn: sqlite3.Connection):
         with db.connection_lock():

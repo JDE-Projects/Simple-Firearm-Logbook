@@ -87,6 +87,15 @@ button svg { pointer-events:none; }
 .app-header .byline a { color:var(--accent); cursor:pointer; text-decoration:none; }
 .app-header .byline a:hover { text-decoration:underline; }
 .app-header .head-right { display:flex; align-items:center; gap:12px; flex:0 0 auto; justify-self:end; }
+.backup-warning { display:flex; align-items:center; gap:16px; margin:0 24px 12px; padding:11px 13px;
+  border:1px solid var(--amber); border-left:3px solid var(--amber); border-radius:var(--radius-sm);
+  background:color-mix(in srgb, var(--amber) 12%, var(--panel)); color:var(--text); }
+.backup-warning[hidden] { display:none; }
+.backup-warning-copy { min-width:0; flex:1; font-size:12.5px; line-height:1.5; }
+.backup-warning-message { color:var(--amber); font-weight:600; }
+.backup-warning-advice { margin-top:3px; color:var(--text-dim); }
+.backup-warning-actions { display:flex; flex:0 0 auto; gap:8px; }
+.backup-warning-actions .btn { white-space:nowrap; }
 #updateLabel { font-family:inherit; font-size:11.5px; font-weight:500; color:var(--accent);
   background:transparent; border:0; padding:0; cursor:pointer; white-space:nowrap; }
 #updateLabel[hidden] { display:none; }
@@ -403,6 +412,8 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 .bk-facts dd { margin:0; color:var(--text); }
 .bk-path { display:block; margin-top:3px; font-family:"JetBrains Mono", monospace; font-size:11.5px; color:var(--text); overflow-wrap:anywhere; }
 .bk-problem { font-size:12.5px; color:var(--amber); line-height:1.5; margin:0 0 10px; }
+.bk-problem-line { font-weight:600; }
+.bk-problem-advice { margin-top:3px; color:var(--text-dim); font-weight:400; }
 .bk-action { display:flex; justify-content:flex-end; }
 .bk-action .btn { width:230px; }
 .backups-summary-view .bk-foot { border-top:1px solid var(--border); padding-top:14px; }
@@ -480,6 +491,16 @@ input[type="radio"]:focus-visible,
       <div class="menus" id="menuBar" role="menubar" aria-label="Application menu"></div>
     </div>
   </header>
+  <div class="backup-warning" id="backupWarning" role="alert" hidden>
+    <div class="backup-warning-copy">
+      <div class="backup-warning-message" id="backupWarningMessage"></div>
+      <div class="backup-warning-advice" id="backupWarningAdvice"></div>
+    </div>
+    <div class="backup-warning-actions">
+      <button type="button" class="btn small" id="backupWarningOpenBackupsBtn" onclick="openBackupsModal()">Open Backups</button>
+      <button type="button" class="btn small" id="backupWarningDismissBtn" onclick="dismissBackupWarning()">Dismiss</button>
+    </div>
+  </div>
 
   <!-- list view -->
   <div id="listWrap" style="flex:1; min-height:0; display:flex; flex-direction:column;">
@@ -972,7 +993,7 @@ input[type="radio"]:focus-visible,
           <p class="bk-heading">Automatic backups</p>
           <p class="bk-explain">The app saves a copy of your logbook on its own each time it opens and closes. Anything you change or delete in your logbook can be restored from these backups. They go back about a month. To store a backup somewhere else, like another disk or removable storage, see the Saved copy section below.</p>
           <dl class="bk-facts"><dt>Last backup</dt><dd id="backupsLastValue">None yet</dd><dt>Kept</dt><dd id="backupsKeptValue">0</dd></dl>
-          <p class="bk-problem" id="backupsProblem" style="display:none;"></p>
+          <div class="bk-problem" id="backupsProblem" style="display:none;"></div>
           <div id="backupsDeleteLine" style="display:none;">
             <p class="bk-explain">Deleting removes every automatic backup, so deleted records are gone for good.</p>
             <div class="bk-action"><button class="btn danger" id="backupsDeleteBtn" type="button" onclick="showDeleteAutomaticBackupsConfirm()">Delete automatic backups…</button></div>
@@ -1146,6 +1167,33 @@ function showToast(msg, info){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = "none"; }, 4500);
 }
+const BACKUP_WARNING_DISMISS_ERROR = "Couldn't hide this warning. It will show again next time the app opens.";
+function hideBackupWarning(){
+  $("backupWarning").hidden = true;
+}
+async function refreshBackupWarning(){
+  if (!api()) return;
+  let result = null;
+  try { result = await api().get_backup_warning(); } catch (error) { result = null; }
+  const warning = result && result.warning;
+  if (!warning || !warning.message){
+    hideBackupWarning();
+    return;
+  }
+  $("backupWarningMessage").textContent = warning.message;
+  $("backupWarningAdvice").textContent = warning.advice || "";
+  $("backupWarning").hidden = false;
+}
+async function dismissBackupWarning(){
+  let result = null;
+  try { result = await api().dismiss_backup_warning(); } catch (error) { result = null; }
+  if (result && result.ok){
+    hideBackupWarning();
+    return;
+  }
+  showToast((result && result.error) || BACKUP_WARNING_DISMISS_ERROR);
+}
+window.onBackupWarning = () => refreshBackupWarning();
 function setBackingUpOverlayText(text){
   if (text != null) $("backupCloseOverlayText").textContent = text;
 }
@@ -2793,11 +2841,24 @@ async function fillBackupsSummary(){
     manualValue.append(path);
   }
   const problemEl = $("backupsProblem");
-  if (r.problem && r.problem.message){
-    problemEl.textContent = r.problem.message;
+  const problems = Array.isArray(r.problems) ? r.problems : (r.problem ? [r.problem] : []);
+  problemEl.replaceChildren();
+  for (const problem of problems){
+    if (!problem || !problem.message) continue;
+    const line = document.createElement("div");
+    line.className = "bk-problem-line";
+    line.textContent = problem.message;
+    problemEl.append(line);
+    if (problem.kind === "repair_failed" && r.advice){
+      const advice = document.createElement("div");
+      advice.className = "bk-problem-advice";
+      advice.textContent = r.advice;
+      problemEl.append(advice);
+    }
+  }
+  if (problemEl.childElementCount){
     problemEl.style.display = "";
   } else {
-    problemEl.textContent = "";
     problemEl.style.display = "none";
   }
   $("backupsDeleteLine").style.display = count ? "" : "none";
@@ -3575,6 +3636,7 @@ async function boot(){
   applyTheme(savedTheme);
 
   await Promise.all([loadFirearms(), loadAutocomplete()]);
+  await refreshBackupWarning();
   emitExtensionEvent("started", {});
 
   runStartupUpdateCheck();

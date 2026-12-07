@@ -103,6 +103,25 @@
       "fixture": "tools/ui_check/fixture_launch_backup_repair.py",
       "timeout_s": 120
     },
+    "backup-warning": {
+      "script": "tools/ui_check/backup_warning.js",
+      "fixture": "tools/ui_check/fixture_backup_warning.py",
+      "timeout_s": 120
+    },
+    "backup-warning-dismiss-fail": {
+      "script": "tools/ui_check/backup_warning_dismiss_fail.js",
+      "fixture": "tools/ui_check/fixture_backup_warning_dismiss_fail.py",
+      "timeout_s": 120
+    },
+    "backups-problem-lines": {
+      "script": "tools/ui_check/backups_problem_lines.js",
+      "fixture": "tools/ui_check/fixture_backups_problem_lines.py",
+      "timeout_s": 120
+    },
+    "backup-warning-push": {
+      "script": "tools/ui_check/backup_warning_push.js",
+      "timeout_s": 120
+    },
     "first-backup": {
       "script": "tools/ui_check/first_backup.js",
       "fixture": "tools/ui_check/fixture_first_backup.py",

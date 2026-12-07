@@ -158,6 +158,37 @@ def test_launch_check_worker_exception_logs_and_hides_cover(monkeypatch, tmp_pat
     assert "setBackingUpOverlay(false, null);" in window.scripts
 
 
+def test_launch_repair_cover_uses_repair_text(monkeypatch, tmp_path):
+    class Window:
+        def __init__(self):
+            self.scripts = []
+
+        def evaluate_js(self, script):
+            self.scripts.append(script)
+
+    class Api:
+        _conn = None
+
+        def _log(self, _message):
+            pass
+
+    def fake_run(_api, _folder, _schema, _cancel, before_backup, progress):
+        assert before_backup() is True
+        progress(3, 10)
+
+    monkeypatch.setattr(launcher.launch_check, "run", fake_run)
+    state = {"running": True, "close_requested": False, "cancel": threading.Event()}
+    window = Window()
+    description = type("Description", (), {"schema_version": config.SCHEMA_VERSION})()
+
+    launcher._run_launch_backup_check(window, Api(), str(tmp_path), description, state)
+
+    shown = "\n".join(window.scripts)
+    assert launcher.launch_check.REPAIR_COVER_TEXT in shown
+    assert f"{launcher.launch_check.REPAIR_COVER_TEXT} 3 of 10" in shown
+    assert "Backing up your photos and documents" not in shown
+
+
 def test_run_uses_custom_api_and_database_preparer_and_sets_config(monkeypatch, tmp_path):
     calls = {}
     monkeypatch.setattr(config, "APP_VERSION", config.APP_VERSION)

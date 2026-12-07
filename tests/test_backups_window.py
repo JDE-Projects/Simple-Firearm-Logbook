@@ -150,7 +150,7 @@ def test_1d_11_empty_summary(setup):
         "automatic": {"last_created_at": None, "count": 0, "bytes": 0},
         "problem": None,
         "problems": [],
-        "advice": "Copy your data folder to another drive, then try opening the app again.",
+        "advice": "Save a backup to another drive to keep a safe copy until this is fixed.",
     }
 
 
@@ -194,6 +194,30 @@ def test_backup_summary_warning_dismissal_and_delete_clear_check_problems(setup)
     assert api.get_backup_warning() == {"warning": None}
     assert api.delete_all_automatic_backups()["ok"]
     assert launch_check.problems(QUIET) == {"repair_failed": None, "files_missing": None, "unchecked": None}
+
+
+def test_dismiss_reports_failed_save(setup, monkeypatch):
+    from sfl.services import launch_check
+
+    launch_check.record_problem("repair_failed", QUIET)
+    monkeypatch.setattr(prefs, "save_prefs", lambda *_args: (_ for _ in ()).throw(OSError("blocked")))
+
+    assert Api().dismiss_backup_warning() == {
+        "ok": False,
+        "error": "Couldn't hide this warning. It will show again next time the app opens.",
+    }
+    assert launch_check.read_problem("repair_failed", QUIET)["dismissed"] is False
+
+
+def test_dismiss_succeeds_and_hides_warning(setup):
+    from sfl.services import launch_check
+
+    launch_check.record_problem("repair_failed", QUIET)
+    api = Api()
+
+    assert api.dismiss_backup_warning() == {"ok": True}
+    assert api.get_backup_warning() == {"warning": None}
+    assert [item["kind"] for item in api.get_backups_summary()["problems"]] == ["repair_failed"]
 
 
 def test_backup_damage_advice_override_appears_in_summary_and_warning(setup):

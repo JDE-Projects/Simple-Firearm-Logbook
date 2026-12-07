@@ -1,10 +1,11 @@
 """Tests for the cancellable automatic-backup launch check."""
+import datetime
 import threading
 import time
 
 import pytest
 
-from sfl import config, db, paths
+from sfl import config, db, paths, storage
 from sfl.services import auto_backup, launch_check
 
 def QUIET(_message):
@@ -183,3 +184,145 @@ def test_cancel_during_deep_check_changes_no_records(backup, monkeypatch):
     monkeypatch.setattr(auto_backup, "deep_check", deep)
     launch_check.run(api, str(folder), config.SCHEMA_VERSION, cancel)
     assert launch_check.read_problem("unchecked", api._log) is not None
+
+
+def test_create_backup_records_slowing_message_then_clears(backup):
+    folder, conn, _saved, api = backup
+    now = time.strftime("%Y%m%d-%H%M%S")
+    unreadable = f"SFL_Auto_{now}-abcd.db"
+    list_path = folder / config.BACKUPS_DIRNAME / auto_backup._list_name(unreadable)
+    list_path.write_text("not json", encoding="utf-8")
+
+    result = auto_backup.create_backup(conn, str(folder), config.SCHEMA_VERSION, api._log, force=True)
+
+    assert result.status == "saved"
+    assert auto_backup.read_problem(api._log)["message"] == auto_backup.DAMAGED_LIST_CLEANUP_MESSAGE
+    list_path.unlink()
+    assert auto_backup.create_backup(conn, str(folder), config.SCHEMA_VERSION, api._log, force=True).status == "saved"
+    assert auto_backup.read_problem(api._log) is None
+
+
+def test_clean_backup_clears_files_missing(backup):
+    folder, conn, _saved, api = backup
+    launch_check.record_problem("files_missing", api._log)
+
+    assert auto_backup.create_backup(conn, str(folder), config.SCHEMA_VERSION, api._log, force=True).status == "saved"
+
+    assert launch_check.read_problem("files_missing", api._log) is None
+
+
+def test_backup_with_missing_files_keeps_files_missing(backup):
+    folder, conn, _saved, api = backup
+    launch_check.record_problem("files_missing", api._log)
+    (folder / "photos" / "one.jpg").unlink()
+
+    assert auto_backup.create_backup(conn, str(folder), config.SCHEMA_VERSION, api._log, force=True).status == "saved"
+
+    assert launch_check.read_problem("files_missing", api._log) is not None
+
+
+def test_failed_backup_keeps_files_missing(backup, monkeypatch):
+    folder, conn, _saved, api = backup
+    launch_check.record_problem("files_missing", api._log)
+    monkeypatch.setattr(storage.current(), "write_records_backup", lambda *_: (_ for _ in ()).throw(OSError("blocked")))
+
+    assert auto_backup.create_backup(conn, str(folder), config.SCHEMA_VERSION, api._log, force=True).status == "failed"
+
+    assert launch_check.read_problem("files_missing", api._log) is not None
+
+
+@pytest.fixture
+def prefs_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "_pref_path", lambda: str(tmp_path / "prefs.json"))
+    return tmp_path
+
+
+def _days_ago(days):
+    return (launch_check._now() - datetime.timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def test_repeat_failure_keeps_dismissal_and_its_date(prefs_only):
+    launch_check.record_problem("repair_failed", QUIET)
+    assert launch_check.dismiss_problem(QUIET) is True
+    dismissed_at = launch_check.read_problem("repair_failed", QUIET)["dismissed_at"]
+
+    launch_check.record_problem("repair_failed", QUIET)
+
+    record = launch_check.read_problem("repair_failed", QUIET)
+    assert record["dismissed"] is True and record["dismissed_at"] == dismissed_at
+    assert launch_check.warning_due(record) is False
+
+
+@pytest.mark.parametrize(("days", "due"), [(6, False), (7, True), (30, True)])
+def test_dismissed_warning_returns_after_reminder_days(days, due):
+    record = {"at": _days_ago(0), "dismissed": True, "dismissed_at": _days_ago(days)}
+    assert launch_check.warning_due(record) is due
+
+
+@pytest.mark.parametrize("record", [
+    {"at": "x", "dismissed": False},
+    {"at": "x", "dismissed": True},
+    {"at": "x", "dismissed": True, "dismissed_at": "not a date"},
+    {"at": "x", "dismissed": True, "dismissed_at": "2026-12-01T10:00:00"},
+])
+def test_warning_due_when_not_dismissed_or_date_unusable(record):
+    assert launch_check.warning_due(record) is True
+
+
+def test_warning_due_false_without_record():
+    assert launch_check.warning_due(None) is False
+
+
+def test_failed_save_still_shows_repair_failure(prefs_only, monkeypatch):
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", lambda *_args, **_kwargs: False)
+    logs = []
+
+    launch_check.record_problem("repair_failed", logs.append)
+
+    record = launch_check.read_problem("repair_failed", QUIET)
+    assert record is not None and record["dismissed"] is False
+    assert launch_check.warning_due(record) is True
+    assert any("could not be saved" in line for line in logs)
+
+
+def test_failed_save_record_can_be_dismissed_for_this_run(prefs_only, monkeypatch):
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", lambda *_args, **_kwargs: False)
+    launch_check.record_problem("repair_failed", QUIET)
+
+    assert launch_check.dismiss_problem(QUIET) is True
+
+    assert launch_check.warning_due(launch_check.read_problem("repair_failed", QUIET)) is False
+
+
+def test_clear_removes_failed_save_record(prefs_only, monkeypatch):
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", lambda *_args, **_kwargs: False)
+    launch_check.record_problem("files_missing", QUIET)
+
+    launch_check.clear_problem("files_missing", QUIET)
+
+    assert launch_check.read_problem("files_missing", QUIET) is None
+
+
+def test_later_good_save_drops_memory_copy(prefs_only, monkeypatch):
+    real_save = launch_check.prefs.save_prefs
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", lambda *_args, **_kwargs: False)
+    launch_check.record_problem("unchecked", QUIET)
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", real_save)
+
+    launch_check.record_problem("unchecked", QUIET)
+
+    assert "unchecked" not in launch_check._unsaved
+    assert launch_check.read_problem("unchecked", QUIET) is not None
+
+
+def test_failed_repair_with_unwritable_settings_shows_bar(backup, monkeypatch):
+    folder, _conn, _saved, api = backup
+    monkeypatch.setattr(launch_check.prefs, "save_prefs", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(auto_backup, "create_backup",
+                        lambda *_args, **_kwargs: auto_backup.BackupResult(False, "failed", "blocked"))
+    name = auto_backup.newest_backup_name(str(folder), QUIET)
+
+    launch_check._repair(api, str(folder), config.SCHEMA_VERSION, name, None, None, None)
+
+    assert api.notified == 1
+    assert launch_check.warning_due(launch_check.read_problem("repair_failed", QUIET)) is True

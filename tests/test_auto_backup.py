@@ -269,15 +269,89 @@ def test_8_cleanup_keeps_referenced_object_and_deletes_unreferenced_one(tmp_path
     assert (files / kept).exists() and not (files / unused).exists()
 
 
-def test_9_unreadable_list_blocks_cleanup(tmp_path):
+def _retention_name(created, suffix):
+    return f"SFL_Auto_{created.strftime('%Y%m%d-%H%M%S')}-{suffix:04x}.db"
+
+
+def _write_backup_set(folder, name, created_at):
+    _write_list(folder, name, created_at.isoformat())
+    (folder / name).write_bytes(b"records")
+
+
+def test_cleanup_skips_unreadable_list_and_prunes_others(tmp_path):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    now = datetime.datetime.now().astimezone()
+    old = _retention_name(now - datetime.timedelta(days=40), 1)
+    _write_backup_set(folder, old, now - datetime.timedelta(days=40))
+    for number in range(11):
+        created = now - datetime.timedelta(hours=number)
+        _write_backup_set(folder, _retention_name(created, number + 2), created)
+    unreadable = _retention_name(now - datetime.timedelta(hours=12), 99)
+    (folder / auto_backup._list_name(unreadable)).write_text("not json", encoding="utf-8")
+    (folder / unreadable).write_bytes(b"records")
+    (folder / auto_backup._details_name(unreadable)).write_bytes(b"details")
+
+    result = auto_backup.cleanup(str(tmp_path), lambda _: None)
+
+    assert not (folder / auto_backup._list_name(old)).exists()
+    assert not (folder / old).exists()
+    assert not (folder / auto_backup._details_name(old)).exists()
+    assert (folder / auto_backup._list_name(unreadable)).exists()
+    assert result.failure_kind == "damaged_list"
+
+
+def test_cleanup_keeps_objects_while_unreadable_list_kept(tmp_path):
     folder = tmp_path / "backups"
     files = folder / "files"
     files.mkdir(parents=True)
     object_name = "a" * 64 + ".jpg"
     (files / object_name).write_bytes(b"yes")
-    (folder / "SFL_Auto_20260101-000001-abcd.json").write_text("not json", encoding="utf-8")
+    now = datetime.datetime.now().astimezone()
+    unreadable = _retention_name(now, 1)
+    (folder / auto_backup._list_name(unreadable)).write_text("not json", encoding="utf-8")
     result = auto_backup.cleanup(str(tmp_path), lambda _: None)
-    assert result.warnings and (files / object_name).exists()
+    assert result.failure_kind == "damaged_list" and (files / object_name).exists()
+
+
+def test_cleanup_removes_aged_out_unreadable_backup(tmp_path):
+    folder = tmp_path / "backups"
+    files = folder / "files"
+    files.mkdir(parents=True)
+    now = datetime.datetime.now().astimezone()
+    unreadable = _retention_name(now - datetime.timedelta(days=40), 1)
+    (folder / auto_backup._list_name(unreadable)).write_text("not json", encoding="utf-8")
+    (folder / unreadable).write_bytes(b"records")
+    (folder / auto_backup._details_name(unreadable)).write_bytes(b"details")
+    object_name = "a" * 64 + ".jpg"
+    (files / object_name).write_bytes(b"orphan")
+    for number in range(11):
+        created = now - datetime.timedelta(hours=number)
+        _write_backup_set(folder, _retention_name(created, number + 2), created)
+
+    result = auto_backup.cleanup(str(tmp_path), lambda _: None)
+
+    assert result.status == "cleaned" and result.failure_kind == ""
+    assert not (folder / auto_backup._list_name(unreadable)).exists()
+    assert not (folder / unreadable).exists()
+    assert not (folder / auto_backup._details_name(unreadable)).exists()
+    assert not (files / object_name).exists()
+
+
+@pytest.mark.parametrize("unreadable", ["SFL_Auto_20261301-000000-abcd.db", "SFL_Auto_99991231-235959-abcd.db"])
+def test_cleanup_keeps_unreadable_backup_with_invalid_name_date(tmp_path, unreadable):
+    folder = tmp_path / "backups"
+    files = folder / "files"
+    files.mkdir(parents=True)
+    object_name = "a" * 64 + ".jpg"
+    (files / object_name).write_bytes(b"yes")
+    (folder / auto_backup._list_name(unreadable)).write_text("not json", encoding="utf-8")
+
+    result = auto_backup.cleanup(str(tmp_path), lambda _: None)
+
+    assert (folder / auto_backup._list_name(unreadable)).exists()
+    assert (files / object_name).exists()
+    assert result.failure_kind == "damaged_list"
 
 
 def test_10_tmp_list_does_not_block_cleanup(tmp_path):
@@ -834,3 +908,14 @@ def test_file_changed_during_backup_fails_and_leaves_nothing(tmp_path, monkeypat
 def test_store_new_object_temporary_name_is_cleared_as_a_leftover():
     import secrets
     assert auto_backup.TMP_FILENAME_RE.fullmatch(secrets.token_hex(32) + ".jpg.tmp")
+
+
+@pytest.mark.parametrize("undatable", ["SFL_Auto_20261301-000000-abcd.db", "SFL_Auto_99991231-235959-abcd.db"])
+def test_newest_backup_name_skips_unreadable_list_with_undatable_name(tmp_path, undatable):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    (folder / auto_backup._list_name(undatable)).write_text("not json", encoding="utf-8")
+    datable = "SFL_Auto_20261201-000000-abcd.db"
+    (folder / auto_backup._list_name(datable)).write_text("not json", encoding="utf-8")
+
+    assert auto_backup.newest_backup_name(str(tmp_path), lambda _: None) == datable
