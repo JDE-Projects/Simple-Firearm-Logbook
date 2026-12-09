@@ -117,6 +117,10 @@ button svg { pointer-events:none; }
 .dd-sep { height:1px; background:var(--border); margin:5px 6px; }
 .dd-heading { padding:5px 10px 3px; font-size:10.5px; font-weight:600; color:var(--text-faint); text-transform:uppercase; letter-spacing:.06em; }
 
+/* applyTheme sets this class for the moment of a theme swap, so every
+   element changes color at once instead of fading through its transition */
+body.no-transitions *, body.no-transitions *::before, body.no-transitions *::after { transition:none !important; }
+
 /* ---- buttons ---- */
 button.btn {
   font-family:"Sora", sans-serif; font-size:13px; font-weight:500;
@@ -1405,9 +1409,14 @@ const themeDefinitions = [
 ];
 let currentTheme = "dark";
 function applyTheme(key){
+  // Transitions are off during the swap. Reading offsetHeight makes the
+  // browser apply the new colors before they are switched back on.
+  document.body.classList.add("no-transitions");
   Array.from(document.body.classList).filter(className => className.startsWith("theme-")).forEach(className => document.body.classList.remove(className));
   document.body.classList.add("theme-" + key);
   document.body.classList.toggle("light", key === "light");
+  void document.body.offsetHeight;
+  document.body.classList.remove("no-transitions");
   currentTheme = key;
   STATE.theme = key;
 }
