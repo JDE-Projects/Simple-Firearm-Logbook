@@ -140,7 +140,7 @@ export default async function extensionSeam(helpers) {
 
   await evaluate("closeExtensionErrorModal(); $('ext-err-msg').replaceChildren(); delete dialogHooks.backups; true");
   const noHook = await evaluate(`(async () => { $('backupsKeptValue').textContent = ''; const shown = await openBackupsModal().then(() => $('backupsModalScrim').classList.contains('open')); const result = {shown, filled: $('backupsKeptValue').textContent !== '', err: $('backups-err').textContent, extError: $('extErrModalScrim').classList.contains('open')}; closeBackupsModal(); return result; })()`);
-  check('T19 the Backups window fills in with no extension hook', noHook.shown && noHook.filled && noHook.err === '' && !noHook.extError, JSON.stringify(noHook));
+  check('T19 the Backup tab fills in with no extension hook', noHook.shown && noHook.filled && noHook.err === '' && !noHook.extError, JSON.stringify(noHook));
 
   const hookRuns = await evaluate(`(async () => {
     window.backupsHookCalls = []; SFL.onDialog('backups', {open(context){ window.backupsHookCalls.push(context); }});

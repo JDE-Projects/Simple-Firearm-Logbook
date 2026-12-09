@@ -28,6 +28,6 @@ export default async function menuAltKeys(helpers) {
 
   const on = await evaluate("api().save_startup_check(true)");
   check("the page signalled the Alt+F step", on && on.ok === true, JSON.stringify(on));
-  check("a real Alt+F opens File with its first item focused", await opened("file", "backup"), "");
+  check("a real Alt+F opens File with its first item focused", await opened("file", "backup-restore"), "");
   await evaluate("closeMenus(); true");
 }

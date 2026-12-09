@@ -18,7 +18,7 @@ export default async function backupLocationFail(helpers) {
   await waitFor(firstBackupDone, 60000);
 
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  await click('[data-menu-item="backup-restore"]');
   const backupsOpen = await waitFor(isOpen("backupsModalScrim"), 5000).then(() => true, () => false);
   check("Backups opens its window", backupsOpen, "");
   await click("#backupsManualBtn");

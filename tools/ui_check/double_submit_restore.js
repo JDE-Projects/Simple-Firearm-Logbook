@@ -29,8 +29,9 @@ export default async function doubleSubmitRestore(helpers) {
   })()`);
 
   await click("#menu-file");
-  await click('[data-menu-item="restore"]');
-  await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
+  await click('[data-menu-item="backup-restore"]');
+  await waitFor("document.getElementById('backupsModalScrim').classList.contains('open')", 5000);
+  await click("#backupsRestoreBtn");
   await click("#restorePickBtn");
   await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000);
 

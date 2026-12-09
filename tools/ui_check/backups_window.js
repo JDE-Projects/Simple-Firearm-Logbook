@@ -12,10 +12,10 @@ export default async function backupsWindow(helpers) {
   // The fixture keeps the problem note in place; wait until the app sees it.
   await waitFor("(window.__problemSeen = window.__problemSeen || (api().get_backups_summary().then(r => { window.__problemReady = !!(r && r.problem); window.__problemSeen = null; }), true)) && window.__problemReady === true", 60000);
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  await click('[data-menu-item="backup-restore"]');
   await waitFor(isOpen("backupsModalScrim") + " && document.getElementById('backupsManualValue').textContent !== ''", 10000);
   const manualLine = await evaluate("document.getElementById('backupsManualValue').textContent");
-  check("T1 File > Backups opens the window with the manual path",
+  check("T1 File > Backup & Restore opens the window with the manual path",
     manualLine.includes(fixture.manual_path) && !manualLine.includes("last saved to"), manualLine);
 
   const summary = await evaluate("({last: document.getElementById('backupsLastValue').textContent, kept: document.getElementById('backupsKeptValue').textContent})");
@@ -32,7 +32,7 @@ export default async function backupsWindow(helpers) {
     const withSlot = modal.getBoundingClientRect().height;
     slot.remove();
     const withoutSlot = modal.getBoundingClientRect().height;
-    document.getElementById('backupsDetails').insertBefore(slot, document.getElementById('backupsRestoreBtn').closest('section'));
+    document.getElementById('backupsDetails').append(slot);
     const marker = document.createElement('div');
     marker.style.height = '20px';
     slot.appendChild(marker);
@@ -58,7 +58,7 @@ export default async function backupsWindow(helpers) {
   await waitFor("(window.__movedSeen = window.__movedSeen || (api().get_backups_summary().then(r => { window.__movedReady = !!(r && r.manual && !r.manual.exists); window.__movedSeen = null; }), true)) && window.__movedReady === true", 30000);
   await evaluate("closeBackupsModal(); true");
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  await click('[data-menu-item="backup-restore"]');
   await waitFor(isOpen("backupsModalScrim") + " && document.getElementById('backupsManualValue').textContent.includes('last saved to')", 10000).catch(() => {});
   const movedLine = await evaluate("document.getElementById('backupsManualValue').textContent");
   check("T8 a moved manual backup says last saved to", movedLine.includes("last saved to"), movedLine);

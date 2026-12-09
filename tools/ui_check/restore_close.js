@@ -18,8 +18,9 @@ export default async function restoreClose(helpers) {
   await waitFor(firstBackupDone, 60000);
 
   await click("#menu-file");
-  await click('[data-menu-item="restore"]');
-  await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
+  await click('[data-menu-item="backup-restore"]');
+  await waitFor("document.getElementById('backupsModalScrim').classList.contains('open')", 5000);
+  await click("#backupsRestoreBtn");
   await click("#restorePickBtn");
   const previewShown = await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000)
     .then(() => true).catch(() => false);

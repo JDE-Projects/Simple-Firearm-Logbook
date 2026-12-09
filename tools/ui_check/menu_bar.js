@@ -40,13 +40,13 @@ export default async function menuBar(helpers) {
   check("the File dropdown is a menu labelled by its button",
     shape.menu[0] === "menu" && shape.menu[1] === "menu-file", JSON.stringify(shape.menu));
   const expected = [
-    "backup:menuitem:Backups", "restore:menuitem:Restore a backup…", "|",
+    "backup-restore:menuitem:Backup & Restore",
     "import:menuitem:Import from CSV…", "export:menuitem:Export all…", "|", "exit:menuitem:ExitAlt+F4",
   ];
   check("File lists its items in order", JSON.stringify(shape.items) === JSON.stringify(expected), JSON.stringify(shape.items));
   const settingsExpected = ["heading:Theme:presentation:-1", "theme-dark:menuitemradio:true", "theme-light:menuitemradio:false", "|", "debug:menuitemcheckbox:false", "startup-check:menuitemcheckbox:true"];
   check("Settings lists its heading and items in order", JSON.stringify(shape.settings) === JSON.stringify(settingsExpected), JSON.stringify(shape.settings));
-  const gone = await evaluate("['runBackup()', 'openRestoreModal()', 'openImportModal()', 'openExportFullModal()'].filter(fn => document.querySelector(`.toolbar button[onclick='${fn}']`))");
+  const gone = await evaluate("['runBackup()', 'openBackupsModal()', 'openImportModal()', 'openExportFullModal()'].filter(fn => document.querySelector(`.toolbar button[onclick='${fn}']`))");
   check("the four old toolbar buttons are gone", gone.length === 0, JSON.stringify(gone));
   const exitBridge = await evaluate("typeof api().exit_app === 'function'");
   check("the Exit bridge is exposed to the page", exitBridge, String(exitBridge));
@@ -64,20 +64,18 @@ export default async function menuBar(helpers) {
   await press("Enter");
   check("Enter opens File", await fileOpen(), "");
   check("opening marks File expanded", await evaluate("document.getElementById('menu-file').getAttribute('aria-expanded') === 'true'"), "");
-  check("Enter focuses the first item", (await focusedId()) === "backup", await focusedId());
+  check("Enter focuses the first item", (await focusedId()) === "backup-restore", await focusedId());
   await screenshot("menu-file-dark");
   await press("ArrowDown");
-  check("Down moves to the next item", (await focusedId()) === "restore", await focusedId());
-  await press("ArrowDown");
-  check("Down skips the separator", (await focusedId()) === "import", await focusedId());
+  check("Down moves to the next item", (await focusedId()) === "import", await focusedId());
   await press("End");
   check("End moves to the last item", (await focusedId()) === "exit", await focusedId());
   await press("ArrowDown");
-  check("Down wraps from the last item to the first", (await focusedId()) === "backup", await focusedId());
+  check("Down wraps from the last item to the first", (await focusedId()) === "backup-restore", await focusedId());
   await press("ArrowUp");
   check("Up wraps from the first item to the last", (await focusedId()) === "exit", await focusedId());
   await press("Home");
-  check("Home moves to the first item", (await focusedId()) === "backup", await focusedId());
+  check("Home moves to the first item", (await focusedId()) === "backup-restore", await focusedId());
   await press("Escape");
   check("Esc closes File", !(await fileOpen()), "");
   check("Esc returns focus to File", (await focusedId()) === "menu-file", await focusedId());
@@ -101,7 +99,7 @@ export default async function menuBar(helpers) {
   check("Tab from an item moves focus out of the menu bar", await evaluate("!document.getElementById('menuBar').contains(document.activeElement)"), await focusedId());
 
   await sendKey("f", true);
-  check("Alt+F opens File with its first item focused", (await fileOpen()) && (await focusedId()) === "backup", await focusedId());
+  check("Alt+F opens File with its first item focused", (await fileOpen()) && (await focusedId()) === "backup-restore", await focusedId());
   await press("Escape");
 
   // d) mouse.
@@ -162,7 +160,6 @@ export default async function menuBar(helpers) {
   await evaluate("document.getElementById('menu-file').focus(); true");
   await press("Enter");
   await press("ArrowDown");
-  await press("ArrowDown");
   await press("Enter");
   check("Import from CSV opens its dialog by keyboard", await waitFor(isOpen("importModalScrim"), 5000).then(() => true, () => false), "");
   await evaluate("closeImportModal(); true");
@@ -171,14 +168,15 @@ export default async function menuBar(helpers) {
   await evaluate(`openDetail(${JSON.stringify(firearmId)}).then(() => true)`);
   await waitFor("document.getElementById('detailWrap').style.display === 'flex'", 5000);
   await click("#menu-file");
-  await click('[data-menu-item="restore"]');
-  await waitFor(isOpen("restoreModalScrim"), 5000);
+  await click('[data-menu-item="backup-restore"]');
+  await waitFor(isOpen("backupsModalScrim"), 5000);
+  await click("#backupsRestoreBtn");
   const restoreView = await evaluate("({list: document.getElementById('listWrap').style.display, detail: document.getElementById('detailWrap').style.display, msg: document.getElementById('restoreModalMsg').textContent})");
   check("Restore from a firearm's page goes to the list first",
     restoreView.list === "flex" && restoreView.detail === "none", JSON.stringify(restoreView));
   check("the restore dialog explains automatic protection before a restore",
     restoreView.msg.includes("backed up first"), restoreView.msg);
-  await evaluate("closeRestoreModal(); true");
+  await evaluate("closeBackupsModal(); true");
 
   await click("#menu-help");
   const helpItems = await evaluate("Array.from(document.getElementById('menu-dropdown-help').children).map(el => el.getAttribute('role') === 'separator' ? '|' : el.dataset.menuItem + ':' + el.textContent)");
@@ -238,10 +236,30 @@ export default async function menuBar(helpers) {
   await press("Escape");
   check("the enabled startup check ran", await evaluate("STATE.startupCheck === 'ran'"), await evaluate("STATE.startupCheck"));
 
+  // The menu is rebuilt each time it opens, so open it once the list has loaded.
+  await waitFor("FIREARMS.length > 0", 10000);
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  const dataItems = await evaluate(`(() => {
+    const item = id => document.querySelector('[data-menu-item="' + id + '"]');
+    return {
+      backupRestore: item('backup-restore').disabled,
+      import: item('import').disabled,
+      export: item('export').disabled,
+    };
+  })()`);
+  check("a logbook with firearms keeps Backup & Restore, Import, and Export on",
+    !dataItems.backupRestore && !dataItems.import && !dataItems.export, JSON.stringify(dataItems));
+  await click('[data-menu-item="backup-restore"]');
   const backupsOpen = await waitFor(isOpen("backupsModalScrim"), 5000).then(() => true, () => false);
-  check("Backups opens its window", backupsOpen, "");
+  check("Backup & Restore opens its window on the Backup tab", backupsOpen && await evaluate("document.getElementById('backupsBackupPanel').style.display === '' && document.getElementById('backupsBackupTab').getAttribute('aria-selected') === 'true'"), "");
+  await click("#backupsRestoreBtn");
+  const restoreListShown = await waitFor("document.getElementById('restoreAutomaticList').style.display === ''", 5000).then(() => true, () => false);
+  check("switching to Restore shows the automatic backup list", restoreListShown, "");
+  await click("#restoreCancelBtn");
+  check("Close closes Backup & Restore", await waitFor("!document.getElementById('backupsModalScrim').classList.contains('open')", 5000).then(() => true, () => false), "");
+  await click("#menu-file");
+  await click('[data-menu-item="backup-restore"]');
+  await waitFor(isOpen("backupsModalScrim"), 5000);
   await click("#backupsManualBtn");
   const backedUp = await waitFor(isOpen("backupResultModalScrim"), 45000).then(() => true, () => false);
   const result = await evaluate("({title: document.getElementById('backupResultTitle').textContent, path: document.getElementById('backupResultPath').textContent})");
