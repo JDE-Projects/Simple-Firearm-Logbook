@@ -27,15 +27,16 @@ export default async function restore(helpers) {
 
   // a) pick the backup through the real Open dialog.
   await click("#menu-file");
-  await click('[data-menu-item="restore"]');
-  await waitFor("document.getElementById('restoreModalScrim').classList.contains('open')", 5000);
+  await click('[data-menu-item="backup-restore"]');
+  await waitFor("document.getElementById('backupsModalScrim').classList.contains('open')", 5000);
+  await click("#backupsRestoreBtn");
   await click("#restorePickBtn");
   const previewShown = await waitFor("document.getElementById('restorePreviewStep').style.display === ''", 30000)
     .then(() => true).catch(() => false);
   check("choosing the backup opens its preview", previewShown,
     await evaluate("document.getElementById('restore-err').textContent"));
-  const confirmation = await evaluate("({title: document.getElementById('restoreModalTitle').textContent, message: document.getElementById('restoreModalMsg').textContent})");
-  check("the zip confirmation names the selected file", confirmation.title === "Restore this backup?" && confirmation.message.includes("backup file ui-check-backup.zip"), JSON.stringify(confirmation));
+  const confirmation = await evaluate("({message: document.getElementById('restoreModalMsg').textContent})");
+  check("the zip confirmation names the selected file", confirmation.message.startsWith("Restore the backup file ui-check-backup.zip?"), JSON.stringify(confirmation));
   check("the confirmation says a Pre-restore backup is taken first", confirmation.message.includes("saved as a Pre-restore backup first"), confirmation.message);
   const summary = await evaluate("document.getElementById('restoreSummary').textContent");
   check("the preview counts the backup's one firearm", summary.includes("1 firearm,"), summary);
@@ -58,7 +59,7 @@ export default async function restore(helpers) {
     .then(() => true).catch(() => false);
   const doneText = await evaluate("document.getElementById('restore-done-note').textContent || document.getElementById('restore-err').textContent");
   check("the restore completes", done, doneText);
-  check("the done note says how to undo with the Pre-restore backup", doneText.includes("saved as a Pre-restore backup") && doneText.includes("File > Restore a backup"), doneText);
+  check("the done note says how to undo with the Pre-restore backup", doneText.includes("saved as a Pre-restore backup") && doneText.includes("File > Backup & Restore"), doneText);
   const toast = await evaluate("(() => { const t = document.getElementById('toast'); return t.style.display + '|' + t.textContent; })()");
   check("a successful restore shows no error banner", !toast.startsWith("block"), toast);
   await screenshot("restore-done");
@@ -70,9 +71,10 @@ export default async function restore(helpers) {
     after.length === 1 && after[0] === "Smith & Wesson 686", JSON.stringify(after));
 
   await click("#menu-file");
-  await click('[data-menu-item="restore"]');
+  await click('[data-menu-item="backup-restore"]');
+  await click("#backupsRestoreBtn");
   await waitFor("document.getElementById('restoreAutomaticList').style.display === ''", 5000);
   const firstBackup = await evaluate("document.querySelector('#restoreAutomaticList .backup-row-title')?.textContent || ''");
   check("the new Pre-restore backup is first in the list", firstBackup.startsWith("Pre-restore,"), firstBackup);
-  await evaluate("closeRestoreModal(); true");
+  await evaluate("closeBackupsModal(); true");
 }

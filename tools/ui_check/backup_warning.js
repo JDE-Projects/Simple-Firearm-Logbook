@@ -42,7 +42,7 @@ export default async function backupWarning(helpers) {
   check("Dismiss hides the warning record", dismissed && dismissed.warning === null, JSON.stringify(dismissed));
 
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  await click('[data-menu-item="backup-restore"]');
   await waitFor(isOpen("backupsModalScrim"), 10000);
   await waitFor("document.querySelector('#backupsProblem .bk-problem-line')", 10000);
   const retained = await evaluate("document.getElementById('backupsProblem').textContent");

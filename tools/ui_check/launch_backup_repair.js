@@ -18,9 +18,9 @@ export default async function launchBackupRepair(helpers) {
   check("no repair-failed warning", warning && warning.warning === null, JSON.stringify(warning));
 
   await click("#menu-file");
-  await click('[data-menu-item="backup"]');
+  await click('[data-menu-item="backup-restore"]');
   await waitFor("document.getElementById('backupsModalScrim').classList.contains('open') && document.getElementById('backupsKeptValue').textContent !== ''", 10000);
   const line = await evaluate("document.getElementById('backupsProblem').style.display === 'none' ? '' : document.getElementById('backupsProblem').textContent");
-  check("File > Backups shows no problem line", line === "", line);
+  check("File > Backup & Restore shows no problem line", line === "", line);
   await screenshot("repair-backups-window");
 }

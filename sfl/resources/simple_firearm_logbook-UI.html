@@ -403,6 +403,14 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 /* Fits the app window: the sections scroll, the title and Close stay put. */
 .modal.backups-modal { max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
 .backups-modal #backupsDetails { overflow:auto; min-height:0; padding-right:4px; }
+.backups-modal h3 { margin-bottom:10px; }
+.view-tabs { display:inline-flex; border:1px solid var(--border-2); border-radius:var(--radius-sm); overflow:hidden; background:var(--panel-2); }
+.view-tabs button { font-family:"Sora", sans-serif; font-size:12px; font-weight:600; padding:7px 16px; border:none; background:transparent; color:var(--text-dim); cursor:pointer; transition:.15s; }
+.view-tabs button + button { border-left:1px solid var(--border-2); }
+.view-tabs button:hover:not(.active) { color:var(--text); }
+.view-tabs button.active { background:color-mix(in srgb, var(--accent) 18%, var(--panel-2)); color:var(--accent); }
+.backups-tabs { margin-bottom:10px; align-self:flex-start; }
+.backups-tabs button:focus-visible, .backups-automatic-list .backup-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .bk-section { border-top:1px solid var(--border); padding:16px 0 14px; }
 .bk-section:first-child { border-top:0; padding-top:8px; }
 .bk-heading { font-size:11px; font-weight:600; color:var(--text); text-transform:uppercase; letter-spacing:.06em; margin:0 0 6px; }
@@ -983,12 +991,17 @@ input[type="radio"]:focus-visible,
     </div>
   </div>
 
-  <!-- backups modal -->
+  <!-- backup and restore modal -->
   <div class="modal-scrim" id="backupsModalScrim">
     <div class="modal wide backups-modal">
-      <h3>Backups</h3>
-      <div class="err" id="backups-err"></div>
-      <div id="backupsDetails">
+      <h3>Backup &amp; Restore</h3>
+      <div class="view-tabs backups-tabs" role="tablist" aria-label="Backup and restore">
+        <button type="button" id="backupsBackupTab" class="active" role="tab" aria-selected="true" aria-controls="backupsBackupPanel" onclick="showBackupsTab('backup')">Backup</button>
+        <button type="button" id="backupsRestoreBtn" role="tab" aria-selected="false" aria-controls="backupsRestorePanel" onclick="showBackupsTab('restore')">Restore</button>
+      </div>
+      <div id="backupsBackupPanel" role="tabpanel" aria-labelledby="backupsBackupTab">
+        <div class="err" id="backups-err"></div>
+        <div id="backupsDetails">
         <section class="bk-section" id="backupsSummary">
           <p class="bk-heading">Automatic backups</p>
           <p class="bk-explain">The app saves a copy of your logbook on its own each time it opens and closes. Anything you change or delete in your logbook can be restored from these backups. They go back about a month. To store a backup somewhere else, like another disk or removable storage, see the Saved copy section below.</p>
@@ -1006,20 +1019,39 @@ input[type="radio"]:focus-visible,
           <div class="bk-action"><button class="btn" id="backupsManualBtn" onclick="runManualBackupFromBackups()">Save a backup…</button></div>
         </section>
         <div id="backupsSlot"></div>
-        <section class="bk-section">
-          <p class="bk-heading">Restore</p>
-          <p class="bk-explain">Replace your logbook with an automatic backup or a saved zip. Your current logbook is backed up first.</p>
-          <div class="bk-action"><button class="btn" id="backupsRestoreBtn" onclick="openRestoreFromBackups()">Restore a backup…</button></div>
-        </section>
+        </div>
+        <div class="m-msg" id="backupsDeleteConfirm" style="display:none;">Delete all automatic backups? This can't be undone. Your logbook itself isn't changed.</div>
+        <div class="m-msg" id="backupsDeletedOffer" style="display:none;">Automatic backups deleted. Take a new automatic backup now?</div>
+        <div class="m-foot bk-foot">
+          <button class="btn" id="backupsCloseBtn" onclick="closeBackupsModal()">Close</button>
+          <button class="btn" id="backupsDeleteCancelBtn" style="display:none;" onclick="cancelDeleteAutomaticBackups()">Cancel</button>
+          <button class="btn danger" id="backupsDeleteConfirmBtn" style="display:none;" onclick="deleteAllAutomaticBackups()">Delete all</button>
+          <button class="btn" id="backupsNotNowBtn" style="display:none;" onclick="finishAutomaticBackupOffer()">Not now</button>
+          <button class="btn primary" id="backupsTakeNowBtn" style="display:none;" onclick="takeAutomaticBackupNow()">Back up now</button>
+        </div>
       </div>
-      <div class="m-msg" id="backupsDeleteConfirm" style="display:none;">Delete all automatic backups? This can't be undone. Your logbook itself isn't changed.</div>
-      <div class="m-msg" id="backupsDeletedOffer" style="display:none;">Automatic backups deleted. Take a new automatic backup now?</div>
-      <div class="m-foot bk-foot">
-        <button class="btn" id="backupsCloseBtn" onclick="closeBackupsModal()">Close</button>
-        <button class="btn" id="backupsDeleteCancelBtn" style="display:none;" onclick="cancelDeleteAutomaticBackups()">Cancel</button>
-        <button class="btn danger" id="backupsDeleteConfirmBtn" style="display:none;" onclick="deleteAllAutomaticBackups()">Delete all</button>
-        <button class="btn" id="backupsNotNowBtn" style="display:none;" onclick="finishAutomaticBackupOffer()">Not now</button>
-        <button class="btn primary" id="backupsTakeNowBtn" style="display:none;" onclick="takeAutomaticBackupNow()">Back up now</button>
+      <div id="backupsRestorePanel" role="tabpanel" aria-labelledby="backupsRestoreBtn" style="display:none;">
+        <div class="m-msg" id="restoreModalMsg"></div>
+        <div class="err" id="restore-err"></div>
+        <p class="bk-heading" id="restoreListHeading" style="display:none;">Automatic backups</p>
+        <div class="backups-automatic-list" id="restoreAutomaticList" style="display:none;"></div>
+
+        <div id="restorePreviewStep" style="display:none;">
+          <div class="import-summary" id="restoreSummary"></div>
+          <div class="export-note" id="restoreBlockedNote" style="display:none;"></div>
+          <div class="export-note" id="restoreIncompleteNote" style="display:none;"></div>
+          <div class="export-note" id="restoreIntegrityNote" style="display:none;"></div>
+          <div id="restoreSlot"></div>
+        </div>
+
+        <div class="export-note" id="restore-done-note" style="display:none;"></div>
+
+        <div class="m-foot">
+          <button class="btn" id="restoreCancelBtn" onclick="closeBackupsModal()">Close</button>
+          <button class="btn primary" id="restorePickBtn" onclick="runRestorePick()">Choose a saved zip&hellip;</button>
+          <button class="btn danger" id="restoreProceedBtn" style="display:none;" onclick="runRestoreProceed()">Restore this backup</button>
+          <button class="btn primary" id="restoreOkBtn" style="display:none;" onclick="closeBackupsModal()">OK</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1072,35 +1104,6 @@ input[type="radio"]:focus-visible,
         <button class="btn primary" id="importNextBtn" style="display:none;" onclick="runImportPreview()">Next: Preview</button>
         <button class="btn primary" id="importCommitBtn" style="display:none;" onclick="runImportCommit()">Import selected</button>
         <button class="btn primary" id="importOkBtn" style="display:none;" onclick="closeImportModal()">OK</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- restore wizard modal -->
-  <div class="modal-scrim" id="restoreModalScrim">
-    <div class="modal xwide">
-      <!-- Title and message are set by showRestoreListStep and the later steps. -->
-      <h3 id="restoreModalTitle"></h3>
-      <div class="m-msg" id="restoreModalMsg"></div>
-      <div class="err" id="restore-err"></div>
-      <p class="bk-heading" id="restoreListHeading" style="display:none;">Automatic backups</p>
-      <div class="backups-automatic-list" id="restoreAutomaticList" style="display:none;"></div>
-
-      <div id="restorePreviewStep" style="display:none;">
-        <div class="import-summary" id="restoreSummary"></div>
-        <div class="export-note" id="restoreBlockedNote" style="display:none;"></div>
-        <div class="export-note" id="restoreIncompleteNote" style="display:none;"></div>
-        <div class="export-note" id="restoreIntegrityNote" style="display:none;"></div>
-        <div id="restoreSlot"></div>
-      </div>
-
-      <div class="export-note" id="restore-done-note" style="display:none;"></div>
-
-      <div class="m-foot">
-        <button class="btn" id="restoreCancelBtn" onclick="closeRestoreModal()">Cancel</button>
-        <button class="btn primary" id="restorePickBtn" onclick="runRestorePick()">Choose a saved zip&hellip;</button>
-        <button class="btn danger" id="restoreProceedBtn" style="display:none;" onclick="runRestoreProceed()">Restore this backup</button>
-        <button class="btn primary" id="restoreOkBtn" style="display:none;" onclick="closeRestoreModal()">OK</button>
       </div>
     </div>
   </div>
@@ -1661,11 +1664,9 @@ async function withPageBusy(fn){
 const menuDefinitions = [
   {key:"file", label:"File", mnemonic:"F", build(){
     return [
-      {id:"backup", label:"Backups", title:"View manual and automatic backups", action:openBackupsModal},
-      {id:"restore", label:"Restore a backup…", title:"Replace this logbook with a backup", action:openRestoreFromMenu},
-      {separator:true},
+      {id:"backup-restore", label:"Backup & Restore", title:"Back up or restore this logbook", action:openBackupsModal},
       {id:"import", label:"Import from CSV…", action:openImportFromMenu},
-      {id:"export", label:"Export all…", title:"A zip with a full report, a CSV, and photos", action:openExportFullModal},
+      {id:"export", label:"Export all…", title:"A zip with a full report, a CSV, and photos", action:openExportFullModal, disabled:FIREARMS.length === 0},
       {separator:true},
       {id:"exit", label:"Exit", hint:"Alt+F4", action:exitApplication},
     ];
@@ -1747,11 +1748,7 @@ function activateMenuItem(item){
   try { Promise.resolve(action()).catch(onFailure); }
   catch (error) { onFailure(error); }
 }
-// Restore and import replace or add to the list, so they start from it.
-async function openRestoreFromMenu(){
-  if (currentFirearm) await showListView();
-  await openRestoreModal();
-}
+// Import adds to the list, so it starts from it.
 async function openImportFromMenu(){
   if (currentFirearm) await showListView();
   openImportModal();
@@ -2864,17 +2861,16 @@ async function fillBackupsSummary(){
   $("backupsDeleteLine").style.display = count ? "" : "none";
   return true;
 }
-async function openBackupsModal(){
+async function openBackupsModal(tab="backup"){
   setBackupsView("summary");
   $("backupsModalScrim").classList.add("open");
-  await refreshBackupsSummary();
+  await showBackupsTab(tab);
 }
 function closeBackupsModal(){
   $("backupsModalScrim").classList.remove("open");
-}
-async function openRestoreFromBackups(){
-  closeBackupsModal();
-  await openRestoreFromMenu();
+  if (RESTORE.staging && !RESTORE.committed && api()) api().restore_cancel();
+  if (RESTORE.committed) loadFirearms();
+  RESTORE = { staging: null, preview: null, committed: false };
 }
 async function runManualBackupFromBackups(){
   await withDialogButtonsDisabled("backupsModalScrim", async () => {
@@ -3266,7 +3262,7 @@ async function loadAutomaticRestoreList(){
 }
 async function runRestoreAutomatic(name, kind){
   if (!api()) return;
-  await withDialogButtonsDisabled("restoreModalScrim", async () => {
+  await withDialogButtonsDisabled("backupsModalScrim", async () => {
     const errEl = $("restore-err");
     errEl.textContent = "";
     const r = await api().restore_stage_automatic(name);
@@ -3280,29 +3276,37 @@ async function runRestoreAutomatic(name, kind){
   });
 }
 function showRestoreListStep(){
-  $("restoreModalTitle").textContent = "Restore a backup";
   $("restoreModalMsg").textContent = "Pick an automatic backup from the list, or choose a zip you saved yourself. Your current logbook is backed up first, so you can return to it from this list.";
   $("restorePreviewStep").style.display = "none";
   $("restore-done-note").style.display = "none";
   $("restoreCancelBtn").style.display = "";
-  $("restoreCancelBtn").textContent = "Cancel";
-  $("restoreCancelBtn").setAttribute("onclick", "closeRestoreModal()");
+  $("restoreCancelBtn").textContent = "Close";
+  $("restoreCancelBtn").setAttribute("onclick", "closeBackupsModal()");
   $("restorePickBtn").style.display = "";
   $("restoreProceedBtn").style.display = "none";
   $("restoreOkBtn").style.display = "none";
 }
-async function openRestoreModal(){
+async function showBackupsTab(tab){
+  const backup = tab === "backup";
+  $("backupsBackupPanel").style.display = backup ? "" : "none";
+  $("backupsRestorePanel").style.display = backup ? "none" : "";
+  $("backupsBackupTab").classList.toggle("active", backup);
+  $("backupsRestoreBtn").classList.toggle("active", !backup);
+  $("backupsBackupTab").setAttribute("aria-selected", String(backup));
+  $("backupsRestoreBtn").setAttribute("aria-selected", String(!backup));
+  // Leaving a restore step drops its staged copy.
+  if (RESTORE.staging && !RESTORE.committed && api()) await api().restore_cancel();
   RESTORE = { staging: null, preview: null, committed: false };
+  if (backup){
+    await refreshBackupsSummary();
+    return;
+  }
+  // Restore replaces the list, so it starts from it.
+  if (currentFirearm) await showListView();
   showRestoreListStep();
   $("restore-err").textContent = "";
   setRestoreListShown(false);
-  $("restoreModalScrim").classList.add("open");
   await loadAutomaticRestoreList();
-}
-function closeRestoreModal(){
-  $("restoreModalScrim").classList.remove("open");
-  if (RESTORE.staging && !RESTORE.committed && api()) api().restore_cancel();
-  if (RESTORE.committed) loadFirearms();
 }
 
 async function runRestorePick(){
@@ -3330,11 +3334,10 @@ async function restoreGoBack(){
 
 async function renderRestorePreviewStep(){
   const p = RESTORE.preview;
-  $("restoreModalTitle").textContent = "Restore this backup?";
   const question = p.kind === "zip"
     ? `Restore the backup file ${p.file_name || "you chose"}?`
     : `Restore the ${automaticBackupLabel(p.kind)} backup from ${formatBackupDate(p.created_at)}?`;
-  $("restoreModalMsg").textContent = `${question} This replaces your whole current logbook. Nothing is changed until you confirm. Your current logbook is saved as a Pre-restore backup first, so you can undo this from File > Restore a backup…`;
+  $("restoreModalMsg").textContent = `${question} This replaces your whole current logbook. Nothing is changed until you confirm. Your current logbook is saved as a Pre-restore backup first, so you can undo this from File > Backup & Restore.`;
   const c = p.counts || {};
   const made = formatBackupDate(p.created_at);
   $("restoreSummary").innerHTML =
@@ -3379,7 +3382,7 @@ async function renderRestorePreviewStep(){
 
 async function runRestoreProceed(){
   if (!RESTORE.staging || RESTORE.preview.blocked) return;
-  await withDialogButtonsDisabled("restoreModalScrim", async () => {
+  await withDialogButtonsDisabled("backupsModalScrim", async () => {
     await doRestoreCommit();
   });
 }
@@ -3408,12 +3411,11 @@ async function doRestoreCommit(){
   RESTORE.committed = true;
   await Promise.all([loadFirearms(), loadAutocomplete()]);
   const c = r.counts || {};
-  $("restoreModalTitle").textContent = "Restore complete";
   $("restoreModalMsg").textContent = "";
   $("restorePreviewStep").style.display = "none";
   const note = $("restore-done-note");
   note.textContent = `Restored ${countLabel(c.firearms, "firearm")}, ${countLabel(c.photos, "photo")}, ${countLabel(c.attachments, "document")}.`;
-  note.append(document.createElement("br"), "Your previous logbook was saved as a Pre-restore backup. To undo this restore, pick it from File > Restore a backup…");
+  note.append(document.createElement("br"), "Your previous logbook was saved as a Pre-restore backup. To undo this restore, pick it from File > Backup & Restore.");
   if (r.extension_warning) note.innerHTML += `<br>${esc(r.extension_warning)}`;
   note.style.display = "block";
   $("restoreCancelBtn").style.display = "none";
@@ -3422,6 +3424,33 @@ async function doRestoreCommit(){
   $("restoreOkBtn").style.display = "";
   emitExtensionEvent("recordChanged", {id:null, action:"restored"});
 }
+
+$("backupsBackupTab").addEventListener("keydown", event => {
+  if (event.key === "ArrowRight" || event.key === "ArrowLeft"){
+    event.preventDefault();
+    showBackupsTab("restore");
+    $("backupsRestoreBtn").focus();
+  }
+});
+$("backupsRestoreBtn").addEventListener("keydown", event => {
+  if (event.key === "ArrowRight" || event.key === "ArrowLeft"){
+    event.preventDefault();
+    showBackupsTab("backup");
+    $("backupsBackupTab").focus();
+  }
+});
+
+// Escape closes Backup & Restore, but not while a restore or backup is running
+// (closing would cancel it) or while another window is open on top of it.
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !$("backupsModalScrim").classList.contains("open")) return;
+  if ($("backupsCloseBtn").disabled || $("restoreCancelBtn").disabled) return;
+  const focus = document.activeElement;
+  if (focus && focus !== document.body && !$("backupsModalScrim").contains(focus)) return;
+  if (document.querySelectorAll(".modal-scrim.open").length > 1) return;
+  event.preventDefault();
+  closeBackupsModal();
+});
 
 /* ---------- misc bridge helpers ---------- */
 function openUrl(u){ if (api()) api().open_url(u); }

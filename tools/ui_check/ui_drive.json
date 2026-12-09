@@ -192,6 +192,11 @@
       "fixture": "tools/ui_check/fixture_menu_bar.py",
       "timeout_s": 180
     },
+    "menu-bar-empty": {
+      "script": "tools/ui_check/menu_bar_empty.js",
+      "fixture": "tools/ui_check/fixture_menu_bar_empty.py",
+      "timeout_s": 120
+    },
     "close-backup": {
       "script": "tools/ui_check/close_backup.js",
       "fixture": "tools/ui_check/fixture_close_backup.py",
