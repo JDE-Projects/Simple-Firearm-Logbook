@@ -1,7 +1,7 @@
 // ui_drive photo-picker scenario. Calls Add photos, which opens the native
-// Windows Open dialog. tools/ui_check/pick_file.ps1, started alongside the
-// run, fills in the fixture's sample image and presses Open. The photo must
-// be added to the firearm.
+// Windows Open dialog. The ui_drive driver answers it itself (the scenario's
+// pick_file entry in ui_drive.json): it fills in the fixture's sample image
+// and presses Open. The photo must be added to the firearm.
 
 export default async function photoPicker(helpers) {
   const { evaluate, waitFor, check } = helpers;

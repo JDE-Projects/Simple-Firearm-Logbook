@@ -210,6 +210,7 @@
     "photo-picker": {
       "script": "tools/ui_check/photo_picker.js",
       "fixture": "tools/ui_check/fixture_photo_picker.py",
+      "pick_file": "pick/sample.jpg",
       "timeout_s": 120
     },
     "menu-alt-keys": {
