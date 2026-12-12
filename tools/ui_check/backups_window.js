@@ -45,14 +45,33 @@ export default async function backupsWindow(helpers) {
     seam.registered && seam.withMarker >= seam.withSlot + 19.5, JSON.stringify(seam));
 
   await click("#backupsDeleteBtn");
+  check("the tab row hides during the delete question",
+    await evaluate("document.getElementById('backupsTabs').style.display === 'none'"), "");
+  await screenshot("backups-delete-question");
+  await click("#backupsDeleteCancelBtn");
+  check("Cancel brings back the summary and the tab row",
+    await evaluate("document.getElementById('backupsDetails').style.display === '' && document.getElementById('backupsTabs').style.display === ''"), "");
+  await click("#backupsDeleteBtn");
   await click("#backupsDeleteConfirmBtn");
   await waitFor("document.getElementById('backupsDeletedOffer').style.display === ''", 10000);
   const deleteLineHidden = await evaluate("document.getElementById('backupsDeleteLine').style.display === 'none'");
   check("T6 deleting every automatic backup hides the delete line at Kept 0", deleteLineHidden, String(deleteLineHidden));
+  check("the tab row stays hidden on the Back up now offer",
+    await evaluate("document.getElementById('backupsTabs').style.display === 'none'"), "");
+  await screenshot("backups-offer");
   await click("#backupsTakeNowBtn");
   await waitFor("document.getElementById('backupsDetails').style.display === ''", 30000);
   const afterReplacement = await evaluate("document.getElementById('backupsKeptValue').textContent");
   check("T7 delete all then Back up now leaves Kept 1", afterReplacement.startsWith("1, using "), afterReplacement);
+  check("the tab row returns after Back up now",
+    await evaluate("document.getElementById('backupsTabs').style.display === ''"), "");
+
+  await evaluate("document.getElementById('backupsBackupTab').focus(); document.getElementById('backupsBackupTab').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true})); true");
+  const arrowRight = await waitFor("document.getElementById('backupsRestorePanel').style.display === ''", 5000).then(() => true, () => false);
+  check("ArrowRight on the Backup tab opens the Restore tab", arrowRight, "");
+  await evaluate("document.getElementById('backupsRestoreBtn').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true, cancelable:true})); true");
+  const arrowLeft = await waitFor("document.getElementById('backupsBackupPanel').style.display === ''", 5000).then(() => true, () => false);
+  check("ArrowLeft on the Restore tab returns to the Backup tab", arrowLeft, "");
 
   // The fixture moves the manual file once the automatic backups are deleted.
   await waitFor("(window.__movedSeen = window.__movedSeen || (api().get_backups_summary().then(r => { window.__movedReady = !!(r && r.manual && !r.manual.exists); window.__movedSeen = null; }), true)) && window.__movedReady === true", 30000);
