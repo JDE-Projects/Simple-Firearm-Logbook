@@ -54,10 +54,10 @@ first time: More info > Run anyway.
 Simple Firearm Logbook doesn't update itself. **Help > Check for updates** tells you when a newer release is out; when the startup check finds one, an **Update available** label appears beside the menus. Get the new version from the [Releases](../../releases) page the same way you first installed it.
 
 - **Installer:** download the new `SimpleFirearmLogbook-vX.Y.Z-setup.exe` and run it. It installs over your current copy and keeps your logbook database, photos, and documents.
-- **Portable .zip:** download and extract the new `SimpleFirearmLogbook-vX.Y.Z.zip`. To keep your logbook database, photos, and documents, copy `simple_firearm_logbook.db`, the `photos\` folder, the `attachments\` folder, and the `.pref` file from the old folder into the new one.
+- **Portable .zip:** download and extract the new `SimpleFirearmLogbook-vX.Y.Z.zip`. To keep your logbook database, photos, and documents, copy `simple_firearm_logbook.db`, the `photos\` folder, the `attachments\` folder, and the `.pref` file from the old folder into the new one. Also copy the `backups\` folder to keep your automatic backups available to **Restore**. If you leave it behind, the app starts a new set and the old backups stay in the old folder.
 - **WinGet:** run `winget upgrade --exact --id JDEProjects.SimpleFirearmLogbook`. It runs the installer over your current copy, same as above. The WinGet listing can trail a new release by a few days while Microsoft reviews it.
 
-Everything the app stores lives in the database, the photos folder, and the attachments folder next to the exe, so there's nothing else to carry over.
+Everything the app stores lives next to the exe: the database, the `.pref` file, and the photos, attachments, and backups folders. There's nothing else to carry over.
 
 ## Verify this download (optional)
 This release was built on GitHub from this public source, not on a personal
@@ -95,7 +95,7 @@ Use **File > Backup & Restore** to keep and recover a complete copy of your logb
 Restore replaces your whole logbook with the backup's contents, so use it to move your collection to another machine or to recover, not to merge two logbooks.
 
 ## Security and privacy
-- Everything is stored locally next to the exe: the database, the photos folder, and the attachments folder.
+- Everything is stored locally next to the exe: the database, the `.pref` file, and the photos, attachments, and backups folders.
 - **Network use.** Other than the job you ask of it, the app's only network call is a check to GitHub for a newer release, which sends only a version request. It runs at startup while **Settings > Check for updates at startup** is on (the default; turn it off and the app makes no network call on its own), and whenever you choose **Help > Check for updates**. It collects and sends no personal data, usage data, or analytics.
 - **Privacy policy.** The full privacy policy for this app and the other JDE-Projects tools is at https://jde-projects.com/privacy.
 
