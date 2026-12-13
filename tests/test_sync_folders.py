@@ -7,6 +7,91 @@ import pytest
 from sfl.services import sync_folders
 
 
+class FakeKey:
+    def __init__(self, subkeys=None, values=None):
+        self.subkeys = subkeys or {}
+        self.values = values or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class FakeWinreg:
+    """Stands in for winreg with an in-memory HKEY_CURRENT_USER."""
+
+    HKEY_CURRENT_USER = "HKCU"
+
+    def __init__(self, tree):
+        self.tree = tree
+
+    def OpenKey(self, parent, name):
+        key = self.tree if parent == self.HKEY_CURRENT_USER else parent
+        for part in name.split("\\"):
+            if part not in key.subkeys:
+                raise FileNotFoundError(name)
+            key = key.subkeys[part]
+        return key
+
+    def EnumKey(self, key, index):
+        names = list(key.subkeys)
+        if index >= len(names):
+            raise OSError("no more keys")
+        return names[index]
+
+    def QueryValueEx(self, key, name):
+        if name not in key.values:
+            raise FileNotFoundError(name)
+        return key.values[name], 1
+
+
+def onedrive_tree(accounts):
+    return FakeKey({"Software": FakeKey({"Microsoft": FakeKey({"OneDrive": FakeKey({"Accounts": FakeKey(accounts)})})})})
+
+
+@pytest.fixture(autouse=True)
+def no_real_registry(monkeypatch):
+    monkeypatch.setattr(sync_folders, "winreg", FakeWinreg(FakeKey()))
+
+
+def test_onedrive_registry_detected_without_env(tmp_path, monkeypatch):
+    root = tmp_path / "OneDrive"
+    inside = root / "C&R"
+    inside.mkdir(parents=True)
+    accounts = {"Personal": FakeKey(values={"UserFolder": str(root)})}
+    monkeypatch.setattr(sync_folders, "winreg", FakeWinreg(onedrive_tree(accounts)))
+
+    assert sync_folders.in_known_sync_folder([str(inside)], {}) is True
+
+
+def test_onedrive_registry_reads_every_account(monkeypatch):
+    accounts = {
+        "Personal": FakeKey(values={"UserFolder": "C:\\Users\\A\\OneDrive"}),
+        "Business1": FakeKey(values={"UserFolder": "C:\\Users\\A\\OneDrive - Org"}),
+        "Business2": FakeKey(),
+        "Odd": FakeKey(values={"UserFolder": 7}),
+    }
+    monkeypatch.setattr(sync_folders, "winreg", FakeWinreg(onedrive_tree(accounts)))
+
+    assert sync_folders._onedrive_registry_roots() == ["C:\\Users\\A\\OneDrive", "C:\\Users\\A\\OneDrive - Org"]
+
+
+def test_onedrive_registry_missing_or_unavailable(monkeypatch):
+    assert sync_folders._onedrive_registry_roots() == []
+    monkeypatch.setattr(sync_folders, "winreg", None)
+    assert sync_folders._onedrive_registry_roots() == []
+
+
+def test_onedrive_registry_not_signed_in_not_detected(tmp_path, monkeypatch):
+    leftover = tmp_path / "OneDrive" / "C&R"
+    leftover.mkdir(parents=True)
+    monkeypatch.setattr(sync_folders, "winreg", FakeWinreg(onedrive_tree({})))
+
+    assert sync_folders.in_known_sync_folder([str(leftover)], {"USERPROFILE": str(tmp_path)}) is False
+
+
 @pytest.mark.parametrize("variable", ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"])
 def test_onedrive_env_detected(tmp_path, variable):
     root = tmp_path / "OneDrive"

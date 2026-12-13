@@ -3,6 +3,13 @@
 import json
 import os
 
+try:
+    import winreg
+except ImportError:  # not Windows
+    winreg = None
+
+ONEDRIVE_ACCOUNTS_KEY = r"Software\Microsoft\OneDrive\Accounts"
+
 
 def candidate_drive_roots(paths):
     """Return the Google Drive root a checked folder's own drive could hold.
@@ -23,6 +30,38 @@ def candidate_drive_roots(paths):
 
 def _existing_roots(roots):
     return [root for root in roots if isinstance(root, str) and root and os.path.isdir(root)]
+
+
+def _onedrive_registry_roots():
+    """Return the folders of OneDrive's signed-in accounts, read-only.
+
+    OneDrive lists each signed-in account as a subkey of its Accounts key
+    (Personal, Business1, ...) with the account's folder in the UserFolder
+    value. This finds OneDrive when the app starts without OneDrive's
+    environment variables. A missing key or value means no folder.
+    """
+    if winreg is None:
+        return []
+    roots = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ONEDRIVE_ACCOUNTS_KEY) as accounts:
+            index = 0
+            while True:
+                try:
+                    name = winreg.EnumKey(accounts, index)
+                except OSError:
+                    break
+                index += 1
+                try:
+                    with winreg.OpenKey(accounts, name) as account:
+                        value, _kind = winreg.QueryValueEx(account, "UserFolder")
+                except OSError:
+                    continue
+                if isinstance(value, str):
+                    roots.append(value)
+    except OSError:
+        pass
+    return roots
 
 
 def _dropbox_roots(env):
@@ -57,6 +96,7 @@ def in_known_sync_folder(paths, env=None):
     """Return whether any folder in ``paths`` is within a known sync root."""
     env = os.environ if env is None else env
     roots = [env.get(name) for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
+    roots.extend(_onedrive_registry_roots())
     roots.extend(_dropbox_roots(env))
     user_profile = env.get("USERPROFILE")
     if user_profile:
