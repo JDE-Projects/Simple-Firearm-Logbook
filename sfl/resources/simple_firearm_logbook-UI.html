@@ -1659,9 +1659,17 @@ let pageBusyCount = 0;
 let activeMenu = null;
 let menuFocusIndex = 0;
 
+// True when a dialog is open: one of the app's own, other than `except` if
+// given, or an extension's window marked with data-sfl-window that is on the
+// page and not hidden.
+function dialogOpen(except = null){
+  const own = Array.from(document.querySelectorAll(".modal-scrim.open")).some(el => el !== except);
+  return own || !!document.querySelector("[data-sfl-window]:not([hidden])");
+}
+
 // No menu opens while a dialog, the photo view, or a busy operation is up.
 function menusBlocked(){
-  return pageBusyCount > 0 || !!document.querySelector(".modal-scrim.open") || $("lightboxScrim").classList.contains("open");
+  return pageBusyCount > 0 || dialogOpen() || $("lightboxScrim").classList.contains("open");
 }
 async function withPageBusy(fn){
   pageBusyCount += 1;
@@ -2086,7 +2094,7 @@ function updateDetailStepButtons(){
 }
 
 async function stepDetailFirearm(direction){
-  if (detailStepLoading || !currentFirearm || document.querySelector(".modal-scrim.open") || $("lightboxScrim").classList.contains("open")) return;
+  if (detailStepLoading || !currentFirearm || dialogOpen() || $("lightboxScrim").classList.contains("open")) return;
   const rows = visibleFirearms();
   if (!rows.some(f => f.id !== currentFirearm.id)) return;
   const currentIndex = rows.findIndex(f => f.id === currentFirearm.id);
@@ -2401,7 +2409,7 @@ window.addEventListener("resize", updateLightboxZoomButton);
 const LIGHTBOX_SCROLL_STEP = 80;
 const lightboxScrollKeys = {ArrowLeft:[-1, 0], ArrowRight:[1, 0], ArrowUp:[0, -1], ArrowDown:[0, 1]};
 document.addEventListener("keydown", e => {
-  if (!$("lightboxScrim").classList.contains("open") || document.querySelector(".modal-scrim.open")) return;
+  if (!$("lightboxScrim").classList.contains("open") || dialogOpen()) return;
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "Escape"){
     e.preventDefault();
@@ -3464,7 +3472,7 @@ document.addEventListener("keydown", event => {
   if ($("backupsCloseBtn").disabled || $("restoreCancelBtn").disabled) return;
   const focus = document.activeElement;
   if (focus && focus !== document.body && !$("backupsModalScrim").contains(focus)) return;
-  if (document.querySelectorAll(".modal-scrim.open").length > 1) return;
+  if (dialogOpen($("backupsModalScrim"))) return;
   event.preventDefault();
   closeBackupsModal();
 });

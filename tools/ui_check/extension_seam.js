@@ -158,4 +158,25 @@ export default async function extensionSeam(helpers) {
     const result = {shown: $('backupsModalScrim').classList.contains('open'), filled: $('backupsKeptValue').textContent !== '', extError: $('extErrModalScrim').classList.contains('open') && $('ext-err-msg').textContent.includes('backups hook exploded')};
     closeBackupsModal(); closeExtensionErrorModal(); $('ext-err-msg').replaceChildren(); delete dialogHooks.backups; return result; })()`);
   check('T21 a throwing backups hook shows Extension problem and the window still fills in', throwingHook.shown && throwingHook.filled && throwingHook.extError, JSON.stringify(throwingHook));
+
+  // An extension window built the way Pro builds its own: appended to the page,
+  // closed by its own Escape listener, focus left on the page.
+  const markedWindow = await evaluate(`(async () => {
+    const scrim = document.createElement('div'); scrim.id = 'test-ext-window'; scrim.setAttribute('data-sfl-window', '');
+    const before = menusBlocked();
+    document.body.appendChild(scrim);
+    const blocked = {before, menus: menusBlocked()};
+    scrim.hidden = true; blocked.hiddenCounts = menusBlocked(); scrim.hidden = false;
+    scrim.remove(); await openBackupsModal(); document.body.appendChild(scrim); document.activeElement.blur();
+    const onEscape = e => { if (e.key === 'Escape') scrim.remove(); };
+    document.addEventListener('keydown', onEscape);
+    document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+    document.removeEventListener('keydown', onEscape);
+    const afterFirst = {extension: !!$('test-ext-window'), backups: $('backupsModalScrim').classList.contains('open')};
+    document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+    const afterSecond = {backups: $('backupsModalScrim').classList.contains('open')};
+    if (afterSecond.backups) closeBackupsModal();
+    return {blocked, afterFirst, afterSecond}; })()`);
+  check('T22 a marked extension window keeps menus closed, unless it is hidden', !markedWindow.blocked.before && markedWindow.blocked.menus && !markedWindow.blocked.hiddenCounts, JSON.stringify(markedWindow));
+  check('T23 Escape closes only the marked extension window, then Backup & Restore', !markedWindow.afterFirst.extension && markedWindow.afterFirst.backups && !markedWindow.afterSecond.backups, JSON.stringify(markedWindow));
 }
