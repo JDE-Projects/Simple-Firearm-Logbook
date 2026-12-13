@@ -1010,6 +1010,7 @@ input[type="radio"]:focus-visible,
           <p class="bk-heading">Automatic backups</p>
           <p class="bk-explain">The app saves a copy of your logbook on its own each time it opens and closes. Anything you change or delete in your logbook can be restored from these backups. They go back about a month. To store a backup somewhere else, like another disk or removable storage, see the Saved copy section below.</p>
           <dl class="bk-facts"><dt>Last backup</dt><dd id="backupsLastValue">None yet</dd><dt>Kept</dt><dd id="backupsKeptValue">0</dd></dl>
+          <p class="bk-explain" id="backupsSyncNote" style="display:none;">This folder is inside a cloud-sync folder. Sync tools can damage backups. Keeping the app outside it is safer.</p>
           <div class="bk-problem" id="backupsProblem" style="display:none;"></div>
           <div id="backupsDeleteLine" style="display:none;">
             <p class="bk-explain">Deleting removes every automatic backup, so deleted records are gone for good.</p>
@@ -2839,6 +2840,7 @@ async function fillBackupsSummary(){
   if (!r || r.ok === false){
     $("backupsProblem").style.display = "none";
     $("backupsDeleteLine").style.display = "none";
+    $("backupsSyncNote").style.display = "none";
     errEl.textContent = (r && r.error) || "Couldn't read the backup details.";
     return false;
   }
@@ -2879,6 +2881,7 @@ async function fillBackupsSummary(){
   } else {
     problemEl.style.display = "none";
   }
+  $("backupsSyncNote").style.display = r.in_sync_folder === true ? "" : "none";
   $("backupsDeleteLine").style.display = count ? "" : "none";
   return true;
 }

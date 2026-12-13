@@ -14,7 +14,13 @@ from sfl import config, db, paths, platform_win, prefs
 from sfl.debug_log import DebugLog, describe_error
 from sfl.services import app_window as app_window_service
 from sfl.services import attachments as attachments_service
-from sfl.services import auto_backup, launch_backup, launch_check, zip_restore_recovery
+from sfl.services import (
+    auto_backup,
+    launch_backup,
+    launch_check,
+    sync_folders,
+    zip_restore_recovery,
+)
 from sfl.services import backup as backup_service
 from sfl.services import export as export_service
 from sfl.services import extension as extension_service
@@ -484,6 +490,14 @@ class Api:
     def get_backups_summary(self):
         try:
             data_folder = paths.app_dir()
+            try:
+                in_sync_folder = sync_folders.in_known_sync_folder([
+                    os.path.realpath(data_folder),
+                    os.path.realpath(os.path.join(data_folder, config.BACKUPS_DIRNAME)),
+                ])
+            except Exception as error:  # noqa: BLE001 - advice must never block the backup window
+                self._log(f"Sync folder check failed ({describe_error(error)})")
+                in_sync_folder = False
             saved = prefs.load_prefs(self._log)
             manual = saved.get("last_manual_backup")
             if not (isinstance(manual, dict) and isinstance(manual.get("path"), str)
@@ -525,7 +539,8 @@ class Api:
                     "automatic": {"last_created_at": backups[0].get("created_at") if backups else None,
                                   "count": len(backups), "bytes": total},
                     "problem": problem, "problems": listed_problems,
-                    "advice": self.backup_damage_advice()}
+                    "advice": self.backup_damage_advice(),
+                    "in_sync_folder": in_sync_folder}
         except Exception as error:  # noqa: BLE001 - status must always be safe for the window
             self._log(f"Backup details could not be read ({describe_error(error)})")
             return {"ok": False, "error": "Couldn't read the backup details."}
