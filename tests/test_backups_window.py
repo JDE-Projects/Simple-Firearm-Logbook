@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from sfl import api as api_module
 from sfl import config, db, paths, prefs
 from sfl.api import Api
 from sfl.services import auto_backup, backup, zip_restore_recovery
@@ -143,7 +144,8 @@ def test_1d_10_manual_prefs_failure_warns_without_path_in_log(setup, tmp_path, m
     assert all(str(path) not in line for line in logs)
 
 
-def test_1d_11_empty_summary(setup):
+def test_1d_11_empty_summary(setup, monkeypatch):
+    monkeypatch.setattr(api_module.sync_folders, "in_known_sync_folder", lambda _paths: False)
     summary = Api().get_backups_summary()
     assert summary == {
         "manual": None,
@@ -151,7 +153,53 @@ def test_1d_11_empty_summary(setup):
         "problem": None,
         "problems": [],
         "advice": "Save a backup to another drive to keep a safe copy until this is fixed.",
+        "in_sync_folder": False,
     }
+
+
+def test_summary_reports_sync_folder_true(setup, monkeypatch):
+    monkeypatch.setattr(api_module.sync_folders, "in_known_sync_folder", lambda _paths: True)
+
+    assert Api().get_backups_summary()["in_sync_folder"] is True
+
+
+def test_summary_sync_check_checks_app_and_backups(setup, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr(api_module.sync_folders, "in_known_sync_folder", lambda folders: checked.extend(folders) or False)
+
+    Api().get_backups_summary()
+
+    assert checked == [os.path.realpath(tmp_path), os.path.realpath(tmp_path / config.BACKUPS_DIRNAME)]
+
+
+def test_summary_sync_check_error_is_false_and_logged(setup, monkeypatch):
+    logged = []
+    api = Api()
+    monkeypatch.setattr(api_module.sync_folders, "in_known_sync_folder", _raise)
+    monkeypatch.setattr(api, "_log", logged.append)
+
+    summary = api.get_backups_summary()
+
+    assert summary.get("ok") is not False
+    assert summary["in_sync_folder"] is False
+    assert any("Sync folder check failed" in line for line in logged)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions are required")
+def test_summary_follows_backups_junction(setup, tmp_path, monkeypatch):
+    import _winapi
+
+    one_drive = tmp_path / "cloud" / "OneDrive"
+    target = one_drive / config.BACKUPS_DIRNAME
+    target.mkdir(parents=True)
+    link = tmp_path / config.BACKUPS_DIRNAME
+    try:
+        _winapi.CreateJunction(str(target), str(link))
+    except OSError as error:
+        pytest.skip(f"Could not create test junction: {error}")
+    monkeypatch.setenv("OneDrive", str(one_drive))
+
+    assert Api().get_backups_summary()["in_sync_folder"] is True
 
 
 def test_1d_12_summary_counts_only_owned_files(setup, tmp_path):

@@ -217,6 +217,19 @@
       "script": "tools/ui_check/menu_alt_keys.js",
       "fixture": "tools/ui_check/fixture_menu_alt_keys.py",
       "timeout_s": 120
+    },
+    "sync-folder-note": {
+      "script": "tools/ui_check/sync_folder_note.js",
+      "fixture": "tools/ui_check/fixture_sync_folder.py",
+      "timeout_s": 120,
+      "app_env": {
+        "OneDrive": "app"
+      }
+    },
+    "sync-folder-none": {
+      "script": "tools/ui_check/sync_folder_none.js",
+      "fixture": "tools/ui_check/fixture_sync_folder.py",
+      "timeout_s": 120
     }
   }
 }
