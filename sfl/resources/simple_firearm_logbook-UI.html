@@ -1931,9 +1931,11 @@ document.addEventListener("keydown", e => {
 }, true);
 document.addEventListener("keyup", e => { if (e.key === "Alt") document.body.classList.remove("show-mn"); });
 window.addEventListener("blur", () => document.body.classList.remove("show-mn"));
-// A dialog or the photo view opening while a menu is open closes the menu.
+// A dialog or the photo view opening while a menu is open closes the menu,
+// including an extension window marked data-sfl-window that is added to the
+// page or shown on its own (a timer, finished background work).
 new MutationObserver(() => { if (activeMenu !== null && menusBlocked()) closeMenus(); })
-  .observe(document.body, {subtree:true, attributes:true, attributeFilter:["class"]});
+  .observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:["class", "hidden", "data-sfl-window"]});
 renderMenuBar();
 
 /* ---------- add / edit firearm modal ---------- */
