@@ -179,4 +179,22 @@ export default async function extensionSeam(helpers) {
     return {blocked, afterFirst, afterSecond}; })()`);
   check('T22 a marked extension window keeps menus closed, unless it is hidden', !markedWindow.blocked.before && markedWindow.blocked.menus && !markedWindow.blocked.hiddenCounts, JSON.stringify(markedWindow));
   check('T23 Escape closes only the marked extension window, then Backup & Restore', !markedWindow.afterFirst.extension && markedWindow.afterFirst.backups && !markedWindow.afterSecond.backups, JSON.stringify(markedWindow));
+
+  // An extension window that opens on its own (a timer, finished background
+  // work) while a menu is open closes the menu, whether the window is added to
+  // the page or a hidden one is shown.
+  await click('#menu-file');
+  const appendedOpen = await evaluate(open('file'));
+  await evaluate("(() => { const w = document.createElement('div'); w.id = 'test-ext-appended'; w.setAttribute('data-sfl-window', ''); document.body.appendChild(w); return true; })()");
+  const appendedClosed = await evaluate(closed('file'));
+  await evaluate("$('test-ext-appended').remove(); closeMenus(); true");
+  check('T24 a marked window added while a menu is open closes the menu', appendedOpen && appendedClosed, JSON.stringify({appendedOpen, appendedClosed}));
+
+  await evaluate("(() => { const w = document.createElement('div'); w.id = 'test-ext-hidden'; w.setAttribute('data-sfl-window', ''); w.hidden = true; document.body.appendChild(w); return true; })()");
+  await click('#menu-file');
+  const hiddenOpen = await evaluate(open('file'));
+  await evaluate("$('test-ext-hidden').hidden = false; true");
+  const shownClosed = await evaluate(closed('file'));
+  await evaluate("$('test-ext-hidden').remove(); closeMenus(); true");
+  check('T25 a hidden marked window shown while a menu is open closes the menu', hiddenOpen && shownClosed, JSON.stringify({hiddenOpen, shownClosed}));
 }
