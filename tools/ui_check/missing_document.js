@@ -16,7 +16,19 @@ export default async function missingDocument(helpers) {
   const listed = await evaluate("document.getElementById('docPanelTotal').textContent");
   check("the document panel reports the file as missing", listed.includes("1 missing"), listed);
 
-  await click(`button[onclick='openAttachment(${fixture.attachment_id})']`);
+  // Something can briefly cover the Open button right after the detail view
+  // opens, so wait until the button is the top element at its center (where
+  // the click lands) before clicking.
+  const openButton = `button[onclick='openAttachment(${fixture.attachment_id})']`;
+  await waitFor(`(() => {
+    const el = document.querySelector(${JSON.stringify(openButton)});
+    if (!el) return false;
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!top && (top === el || el.contains(top));
+  })()`, 5000);
+  await click(openButton);
   await waitFor("document.getElementById('toast').style.display === 'block'", 5000);
   const toast = await evaluate("document.getElementById('toast').textContent");
   const expected = `That file is missing. Use Delete to remove "${fixture.label}" from the list.`;
