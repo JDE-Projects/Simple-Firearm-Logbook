@@ -9,22 +9,54 @@ except ImportError:  # not Windows
     winreg = None
 
 ONEDRIVE_ACCOUNTS_KEY = r"Software\Microsoft\OneDrive\Accounts"
+GOOGLE_DRIVE_VOLUME_LABEL = "Google Drive"
+
+
+def _volume_label(drive_root):
+    """Return the volume label of a drive such as ``G:\\``, or None.
+
+    Read-only. Any failure, or a platform without the Windows call, gives
+    None, so the drive is not treated as Google Drive.
+    """
+    try:
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            ctypes.c_wchar_p(drive_root), buffer, len(buffer), None, None, None, None, 0
+        )
+    except (AttributeError, OSError, ValueError):
+        return None
+    return buffer.value if ok else None
 
 
 def candidate_drive_roots(paths):
-    """Return the Google Drive root a checked folder's own drive could hold.
+    """Return the checked folders' drives that are Google Drive's own drive.
+
+    Google Drive's streaming setup shows the user's files on a drive of its
+    own, labelled "Google Drive". Everything on that drive is synced, and
+    the folder names on it ("My Drive", "Shared drives") follow the Windows
+    language, so the whole drive counts. A drive counts only when its label
+    matches, so an ordinary ``D:\\My Drive`` is not taken for Google Drive.
+    Network shares (``\\\\server\\share``) never count. The label is the name
+    Google Drive is reported to give its drive, not one Google documents; a
+    differently labelled Google Drive drive is not detected.
 
     Only the drives of the checked folders are probed: a folder can only sit
-    inside "My Drive" on its own drive, and probing every drive letter can
-    stall on a disconnected network drive.
+    on its own drive, and probing every drive letter can stall on a
+    disconnected network drive.
     """
     roots = []
     for path in paths:
         if path is None:
             continue
         drive = os.path.splitdrive(os.path.abspath(path))[0]
-        if drive:
-            roots.append(os.path.join(drive + os.sep, "My Drive"))
+        if not drive or drive.startswith(("\\\\", "//")):
+            continue
+        drive_root = drive + os.sep
+        label = _volume_label(drive_root)
+        if isinstance(label, str) and label.casefold() == GOOGLE_DRIVE_VOLUME_LABEL.casefold():
+            roots.append(drive_root)
     return roots
 
 
