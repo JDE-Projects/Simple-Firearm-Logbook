@@ -1,6 +1,7 @@
 """Tests for cloud-sync folder advice."""
 
 import json
+import os
 
 import pytest
 
@@ -132,10 +133,57 @@ def test_google_drive_letter_detected(tmp_path, monkeypatch):
     assert sync_folders.in_known_sync_folder([str(inside)], {}) is True
 
 
-def test_drive_roots_only_for_checked_drives():
+def test_drive_roots_only_for_checked_drives(monkeypatch):
+    probed = []
+
+    def label(drive_root):
+        probed.append(drive_root)
+        return "Google Drive"
+
+    monkeypatch.setattr(sync_folders, "_volume_label", label)
     roots = sync_folders.candidate_drive_roots([None, "D:\\Logbook\\CR Backups", "E:\\Other"])
 
-    assert roots == ["D:\\My Drive", "E:\\My Drive"]
+    assert probed == ["D:\\", "E:\\"]
+    assert roots == ["D:\\", "E:\\"]
+
+
+@pytest.mark.parametrize("label", ["Google Drive", "GOOGLE DRIVE"])
+@pytest.mark.parametrize("path", ["G:\\My Drive\\C&R", "G:\\Mi unidad\\C&R", "G:\\Shared drives\\Team\\C&R"])
+def test_whole_google_drive_drive_counts(monkeypatch, label, path):
+    monkeypatch.setattr(sync_folders, "_volume_label", lambda _root: label)
+
+    assert sync_folders.candidate_drive_roots([path]) == ["G:\\"]
+
+
+@pytest.mark.parametrize("label", ["Data", "", None, "My Google Drive backup"])
+def test_ordinary_drive_my_drive_not_counted(monkeypatch, label):
+    monkeypatch.setattr(sync_folders, "_volume_label", lambda _root: label)
+
+    assert sync_folders.candidate_drive_roots(["D:\\My Drive\\C&R"]) == []
+
+
+@pytest.mark.parametrize("path", ["\\\\server\\share\\My Drive\\C&R", "//server/share/My Drive/C&R"])
+def test_network_share_my_drive_not_counted(monkeypatch, path):
+    probed = []
+
+    def label(drive_root):
+        probed.append(drive_root)
+        return "Google Drive"
+
+    monkeypatch.setattr(sync_folders, "_volume_label", label)
+
+    assert sync_folders.candidate_drive_roots([path]) == []
+    assert probed == []
+
+
+def test_volume_label_reads_a_real_drive():
+    label = sync_folders._volume_label(os.path.splitdrive(os.getcwd())[0] + os.sep)
+
+    assert label is None or isinstance(label, str)
+
+
+def test_volume_label_bad_drive_gives_none():
+    assert sync_folders._volume_label("not a drive") is None
 
 
 def test_unrelated_folder_not_detected(tmp_path):
