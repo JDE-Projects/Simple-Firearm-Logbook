@@ -974,3 +974,57 @@ def test_newest_backup_name_skips_unreadable_list_with_undatable_name(tmp_path, 
     (folder / auto_backup._list_name(datable)).write_text("not json", encoding="utf-8")
 
     assert auto_backup.newest_backup_name(str(tmp_path), lambda _: None) == datable
+
+
+def test_backup_saves_when_its_moves_are_briefly_blocked(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    original_replace = os.replace
+    original_retry = auto_backup.replace_with_retry
+    blocked = []
+
+    def held_once(source, destination):
+        attempts = []
+
+        def replace(src, dst):
+            attempts.append(src)
+            if len(attempts) == 1:
+                blocked.append(os.path.basename(dst))
+                raise PermissionError(13, "file is held open", None, 5)
+            return original_replace(src, dst)
+
+        with monkeypatch.context() as held:
+            held.setattr(auto_backup.os, "replace", replace)
+            return original_retry(source, destination, sleep=lambda _: None)
+
+    monkeypatch.setattr(auto_backup, "replace_with_retry", held_once)
+    try:
+        result = _save(conn, tmp_path)
+        assert result.ok
+        assert auto_backup.check_backup_set(str(tmp_path), result.name, config.SCHEMA_VERSION).ok
+        # Photo, document, records copy, and the backup's list.
+        assert len(blocked) == 4
+        assert {result.name, auto_backup._list_name(result.name)} <= set(blocked)
+    finally:
+        conn.close()
+
+
+def test_backup_saves_when_its_details_file_is_briefly_blocked(tmp_path, monkeypatch):
+    conn, _, _ = _setup(tmp_path)
+    original_replace = os.replace
+    attempts = []
+
+    def held_once(source, destination):
+        if str(destination).endswith(".details"):
+            attempts.append(source)
+            if len(attempts) == 1:
+                raise PermissionError(13, "file is held open", None, 5)
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", held_once)
+    try:
+        result = _save(conn, tmp_path)
+        assert result.ok
+        assert len(attempts) == 2
+        assert auto_backup.check_backup_set(str(tmp_path), result.name, config.SCHEMA_VERSION).ok
+    finally:
+        conn.close()

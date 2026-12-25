@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from sfl import config, db, storage
 from sfl.debug_log import describe_error
+from sfl.file_moves import replace_with_retry
 from sfl.services import auto_backup, launch_backup
 from sfl.services import restore as restore_service
 
@@ -67,7 +68,7 @@ def _write_record(db_path: str, record: dict) -> None:
         json.dump(record, file, sort_keys=True)
         file.flush()
         os.fsync(file.fileno())
-    os.replace(temporary, path)
+    replace_with_retry(temporary, path)
 
 
 def clear_record(api, db_path: str) -> None:
@@ -156,7 +157,7 @@ def _undo(api, db_path: str, record: dict) -> bool:
         return False
     try:
         if os.path.exists(kept_journal):
-            os.replace(kept_journal, live_journal)
+            replace_with_retry(kept_journal, live_journal)
             _log(api, "undo moved the kept journal back")
         for name in (record["staged_name"], record["kept_name"], record["kept_temporary_name"]):
             path = _path(folder, name)
@@ -334,11 +335,11 @@ def restore_damaged(api, db_path: str, schema_version: int) -> RestoreResult:
         _write_record(db_path, record)
         _log(api, "prepared restore from backup")
         _copy_durable(db_path, _path(folder, record["kept_temporary_name"]))
-        os.replace(_path(folder, record["kept_temporary_name"]), _path(folder, record["kept_name"]))
+        replace_with_retry(_path(folder, record["kept_temporary_name"]), _path(folder, record["kept_name"]))
         _log(api, "kept damaged file")
         live_journal = db_path + "-journal"
         if os.path.exists(live_journal):
-            os.replace(live_journal, _path(folder, record["kept_journal_name"]))
+            replace_with_retry(live_journal, _path(folder, record["kept_journal_name"]))
             _log(api, "moved live journal")
         if os.path.exists(live_journal):
             raise RuntimeError("live journal remains before swap")
@@ -351,7 +352,7 @@ def restore_damaged(api, db_path: str, schema_version: int) -> RestoreResult:
             return RestoreResult("restore_stopped")
         return RestoreResult("restore_failed") if _undo(api, db_path, record) else RestoreResult("restore_stopped")
     try:
-        os.replace(staged, db_path)
+        replace_with_retry(staged, db_path)
         _log(api, "swapped staged replacement into place")
     except Exception as error:
         _log(api, f"swap failed ({describe_error(error)})")
