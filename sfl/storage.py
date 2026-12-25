@@ -6,6 +6,8 @@ import shutil
 import sqlite3
 import tempfile
 
+from sfl.file_moves import replace_with_retry
+
 
 def _fsync_file(path) -> None:
     with open(path, "rb+") as file:
@@ -51,7 +53,7 @@ class Storage:
         try:
             with os.fdopen(fd, "wb") as file:
                 file.write(data)
-            os.replace(temporary_path, full_path)
+            replace_with_retry(temporary_path, full_path)
         except Exception:
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from sfl import config
 from sfl.debug_log import describe_error
+from sfl.file_moves import replace_with_retry
 
 BACKUP_TIME_LIMIT_S = 30
 BACKUP_KEEP = 5
@@ -135,7 +136,7 @@ def create_launch_backup(conn: sqlite3.Connection, db_path: str, schema_version:
         if not checked.ok:
             _remove_file(temporary)
             return LaunchBackup(False, folder, checked.detail)
-        os.replace(temporary, target)
+        replace_with_retry(temporary, target)
     except Exception as error:
         if temporary is not None:
             _remove_file(temporary)
