@@ -406,7 +406,10 @@ table.fw-table tbody tr.disposed-row:hover { opacity:.85; }
 .modal.xwide { width:780px; }
 /* Fits the app window: the sections scroll, the title and Close stay put. */
 .modal.backups-modal { max-height:calc(100vh - 48px); display:flex; flex-direction:column; }
-.backups-modal #backupsDetails { overflow:auto; min-height:0; padding-right:4px; }
+.backups-modal > * { flex-shrink:0; }
+.backups-modal > [role="tabpanel"] { display:flex; flex-direction:column; flex-shrink:1; min-height:0; }
+.backups-modal [role="tabpanel"] > * { flex-shrink:0; }
+.backups-modal #backupsDetails, .backups-modal #restorePreviewStep { overflow:auto; flex-shrink:1; min-height:0; padding-right:4px; }
 .backups-modal h3 { margin-bottom:10px; }
 .view-tabs { display:inline-flex; border:1px solid var(--border-2); border-radius:var(--radius-sm); overflow:hidden; background:var(--panel-2); }
 .view-tabs button { font-family:"Sora", sans-serif; font-size:12px; font-weight:600; padding:7px 16px; border:none; background:transparent; color:var(--text-dim); cursor:pointer; transition:.15s; }
