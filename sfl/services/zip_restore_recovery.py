@@ -48,7 +48,7 @@ def write_record(folder, record):
         json.dump(record, file, sort_keys=True)
         file.flush()
         os.fsync(file.fileno())
-    os.replace(temporary, path)
+    replace_with_retry(temporary, path)
 
 
 def replace_with_retry(src, dst, sleep=time.sleep):
