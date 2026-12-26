@@ -1701,3 +1701,75 @@ def test_1c_22_existing_restore_record_stops_commit_before_backup(tmp_path, monk
     assert zip_restore_recovery.read_record(str(tmp_path)) == record
     assert not (tmp_path / "backups").exists()
     assert logs == [f"restore_commit: {expected}"]
+
+
+def test_failed_restore_with_unreadable_record_keeps_what_recovery_needs(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
+    api._restore_staging = str(staging)
+    api._window = None
+    messages = []
+    api._log = messages.append
+    monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: None)
+    record_file = zip_restore_recovery.record_path(str(tmp_path))
+    original_replace = os.replace
+
+    def fail_photos_move_in(source, destination, *args, **kwargs):
+        if str(source) == str(staging / config.PHOTOS_DIRNAME):
+            raise OSError("simulated move-in failure")
+        return original_replace(source, destination, *args, **kwargs)
+
+    def record_read_blocked(path, mode="r", **kwargs):
+        if str(path) == record_file and mode == "r":
+            raise PermissionError(13, "file is held open", None, 32)
+        return open(path, mode, **kwargs)
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(os, "replace", fail_photos_move_in)
+        blocked.setattr(zip_restore_recovery, "open", record_read_blocked, raising=False)
+        result = api.restore_commit()
+
+    assert result["recovery_required"] is True
+    assert staging.is_dir()
+    assert any("kept the working folder" in message for message in messages)
+    assert zip_restore_recovery.recover(str(tmp_path), lambda _: None) == "undone"
+    assert _crash_restore_contents(tmp_path) == ("old", b"old-photo", b"old-document")
+    assert not staging.exists()
+
+
+def test_unsaved_extension_completion_reports_pending_with_the_database_open(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    _make_file(staging / restore_mod.EXTENSION_DATA_FILENAME, b"extension")
+    api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
+    api._restore_staging = str(staging)
+    calls = []
+    auto_backup.set_extension_data_restorer(lambda data, restore_id: calls.append((data, restore_id)))
+    original_write = zip_restore_recovery.write_record
+
+    def completion_not_saved(folder, record):
+        if record["stage"] == "swapped" and not record["extension_pending"]:
+            raise PermissionError(13, "file is held open", None, 5)
+        original_write(folder, record)
+
+    try:
+        with monkeypatch.context() as blocked:
+            blocked.setattr(zip_restore_recovery, "write_record", completion_not_saved)
+            result = api.restore_commit()
+
+        assert result["ok"] is True
+        assert result["extension_pending"] is True
+        assert "extension" in result["extension_warning"]
+        assert api._conn.execute("SELECT make FROM firearms").fetchone()[0] == "new"
+        assert staging.is_dir()
+        # The next launch applies the same bytes again and finishes.
+        record = zip_restore_recovery.read_record(str(tmp_path))
+        assert zip_restore_recovery.recover(str(tmp_path), lambda _: None) == "extension_pending"
+        assert zip_restore_recovery.finish_extension_restore(
+            str(tmp_path), record, auto_backup.restore_extension_data, lambda _: None) == "cleaned"
+        assert calls == [(b"extension", record["restore_id"])] * 2
+        assert not staging.exists()
+    finally:
+        auto_backup.set_extension_data_restorer(None)
+        api.close_conn()

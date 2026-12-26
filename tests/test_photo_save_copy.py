@@ -282,3 +282,31 @@ def test_downloads_dir_falls_back_when_qt_lookup_fails(tmp_path, monkeypatch):
     assert paths.downloads_dir() == str(downloads)
     downloads.rmdir()
     assert paths.downloads_dir() == ""
+
+
+def test_save_photo_copy_refuses_the_apps_own_stored_files(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        photos = _add_photos(api, api.create_firearm("Glock", "19")["firearm_id"], count=2)
+        stored = [tmp_path / photo["filename"] for photo in photos]
+        for path in stored:
+            os.utime(path, (1_000_000_000, 1_000_000_000))
+        before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in stored]
+        expected = {"ok": False, "error": paths.STORED_FILE_ERROR}
+
+        # A restored backup can hold photos in a subfolder.
+        nested = tmp_path / "photos" / "older" / "one.jpg"
+        nested.parent.mkdir()
+        nested.write_bytes(b"nested")
+
+        # Its own file, the same file in other letter case or with its
+        # extension left off, another photo's file, and one in a subfolder.
+        for target in (str(stored[0]), str(stored[0]).upper(), str(stored[0].with_suffix("")),
+                       str(stored[1]), str(nested)):
+            api._window = _StubWindow(target)
+            assert api.save_photo_copy(photos[0]["id"]) == expected
+
+        assert nested.read_bytes() == b"nested"
+        assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in stored] == before
+    finally:
+        api.close_conn()
