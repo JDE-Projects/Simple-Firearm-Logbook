@@ -52,10 +52,10 @@ def _forward(folder, record):
     recovery.write_record(str(folder), record)
     for name, filename, _ in recovery.PARTS:
         if record["parts"][name]["live"]:
-            os.replace(folder / filename, aside / filename)
+            recovery.replace_with_retry(folder / filename, aside / filename)
     for name, filename, _ in recovery.PARTS:
         if record["parts"][name]["staged"]:
-            os.replace(folder / record["staging_name"] / filename, folder / filename)
+            recovery.replace_with_retry(folder / record["staging_name"] / filename, folder / filename)
 
 
 def _permission_error(winerror):
@@ -225,7 +225,7 @@ def test_interrupted_forward_move_recovers_old_contents(tmp_path, monkeypatch, s
     monkeypatch.setattr(recovery.os, "replace", interrupt_after_move)
     with pytest.raises(KeyboardInterrupt):
         for source, destination in moves:
-            recovery.os.replace(source, destination)
+            recovery.replace_with_retry(source, destination)
     monkeypatch.setattr(recovery.os, "replace", original)
     assert recovery.recover(str(tmp_path), lambda _: None) == "undone"
     assert _contents(tmp_path) == ("old", b"old-photo", b"old-doc")
@@ -336,4 +336,3 @@ def test_unrecorded_staging_removed_but_link_left(tmp_path):
 def test_invalid_or_unreadable_record_stops(tmp_path, contents):
     (tmp_path / recovery.RECORD_FILENAME).write_bytes(contents)
     assert recovery.recover(str(tmp_path), lambda _: None) == "stopped"
-
