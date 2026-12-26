@@ -169,7 +169,9 @@ def complete_swapped(folder, record):
 
 
 def finish_extension_restore(folder, record, restorer, log):
-    """Apply pending extension bytes, durably clear the flag, then clean up."""
+    """Apply pending extension bytes, durably clear the flag, then clean up.
+    If the cleared flag can't be saved, the extension's part stays pending and
+    the next launch applies the same bytes again under the same restore_id."""
     if not record.get("extension_pending"):
         return complete_swapped(folder, record)
     extension_path = _path(_path(folder, record["staging_name"]), ".sfl_extension_data")
@@ -183,7 +185,11 @@ def finish_extension_restore(folder, record, restorer, log):
         log(f"Restore extension data is pending ({describe_error(error)})")
         return "extension_pending"
     completed = {**record, "extension_pending": False}
-    write_record(folder, completed)
+    try:
+        write_record(folder, completed)
+    except OSError as error:
+        log(f"Restore extension data is pending; its finished state couldn't be saved ({describe_error(error)})")
+        return "extension_pending"
     return complete_swapped(folder, completed)
 
 
