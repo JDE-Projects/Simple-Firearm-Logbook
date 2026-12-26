@@ -17,6 +17,7 @@ an editable display label separate from the stored filename. Covers:
 
 import os
 import sqlite3
+import time
 
 import simple_firearm_logbook as app
 from sfl import paths, storage
@@ -408,6 +409,28 @@ def test_save_attachment_copy_writes_the_file_to_the_chosen_path(tmp_path, monke
         assert r["path"] == str(target)
         assert target.exists()
         assert target.read_bytes() == b"original-bytes"
+    finally:
+        api.close_conn()
+
+
+def test_save_attachment_copy_is_dated_when_saved(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        fid = api.create_firearm("Glock", "19")["firearm_id"]
+        src = _make_file(tmp_path / "src" / "receipt.pdf", b"original-bytes")
+        os.utime(src, (1_000_000, 1_000_000))
+        added = api.add_attachments(fid, [src])["attachments"][0]
+        target = tmp_path / "copy.pdf"
+
+        class _StubWindow:
+            def create_file_dialog(self, *args, **kwargs):
+                return str(target)
+
+        api._window = _StubWindow()
+        assert api.save_attachment_copy(added["id"])["ok"]
+
+        assert abs(time.time() - target.stat().st_mtime) < 60
+        assert (tmp_path / added["filename"]).stat().st_mtime == 1_000_000
     finally:
         api.close_conn()
 

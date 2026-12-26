@@ -4,6 +4,7 @@ import base64
 import builtins
 import io
 import os
+import time
 
 from PIL import Image
 
@@ -55,6 +56,23 @@ def test_save_photo_copy_writes_the_stored_bytes_to_the_chosen_path(tmp_path, mo
 
         assert result == {"ok": True, "path": str(target)}
         assert target.read_bytes() == (tmp_path / photo["filename"]).read_bytes()
+    finally:
+        api.close_conn()
+
+
+def test_save_photo_copy_is_dated_when_saved(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        photo = _add_photos(api, api.create_firearm("Glock", "19")["firearm_id"])[0]
+        stored = tmp_path / photo["filename"]
+        os.utime(stored, (1_000_000, 1_000_000))
+        target = tmp_path / "copy.jpg"
+        api._window = _StubWindow(str(target))
+
+        assert api.save_photo_copy(photo["id"])["ok"]
+
+        assert abs(time.time() - target.stat().st_mtime) < 60
+        assert stored.stat().st_mtime == 1_000_000
     finally:
         api.close_conn()
 
