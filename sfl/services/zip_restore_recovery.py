@@ -55,7 +55,7 @@ def _valid_record(record):
     required = {"stage", "staging_name", "aside_name", "parts"}
     if not isinstance(record, dict) or not required.issubset(record):
         return False
-    if record["stage"] not in {"prepared", "aborting", "rolled_back", "swapped"}:
+    if not isinstance(record["stage"], str) or record["stage"] not in {"prepared", "aborting", "rolled_back", "swapped"}:
         return False
     if not isinstance(record["staging_name"], str) or not isinstance(record["aside_name"], str):
         return False

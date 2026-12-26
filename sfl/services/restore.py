@@ -361,7 +361,9 @@ def restore_commit(staging_dir, log, protected_backups=()):
     attachments\\ aside (never deletes them until the staged files are
     fully in place), then moves the staged files into their spot. Any
     failure during the swap rolls every moved-aside original back, so the
-    live logbook is never left half-replaced. Files only: the caller closes
+    live logbook is never left half-replaced. The result carries
+    extension_pending when the backup's extension data still has to be
+    applied from staging_dir. Files only: the caller closes
     the sqlite connection before calling this and reopens it after."""
     staged_db = os.path.join(staging_dir, config.DB_FILENAME)
     not_changed = " Your logbook was not changed."
@@ -439,7 +441,10 @@ def restore_commit(staging_dir, log, protected_backups=()):
         log(f"restore_commit: couldn't read counts from the restored database ({describe_error(e)})")
 
     log(f"Restore committed: {counts}")
-    return {"ok": True, "counts": counts}
+    result = {"ok": True, "counts": counts}
+    if completion == "extension_pending":
+        result["extension_pending"] = True
+    return result
 
 
 def _sqlite_opens_cleanly(db_path, log, context):

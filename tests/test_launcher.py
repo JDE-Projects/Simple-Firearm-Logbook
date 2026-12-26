@@ -564,6 +564,52 @@ def test_cleanup_pending_launch_carries_on_with_notice(monkeypatch, tmp_path):
     ]
 
 
+def test_launch_with_unreadable_pending_record_shows_the_retry_notice(monkeypatch, tmp_path):
+    for name in ("APP_VERSION", "GITHUB_OWNER", "GITHUB_REPO"):
+        monkeypatch.setattr(config, name, getattr(config, name))
+    notices, logs = [], []
+
+    class FakeApi:
+        def set_app_description(self, description):
+            pass
+
+        def prune_debug_logs(self):
+            pass
+
+        def set_conn(self, conn):
+            pass
+
+        def _log(self, message):
+            logs.append(message)
+
+        def add_launch_notice(self, message):
+            notices.append(message)
+
+    def stop_before_the_window(*args, **kwargs):
+        raise SystemExit(0)
+
+    description = launcher.AppDescription(
+        "Embedding Logbook", "Example.EmbeddingLogbook", "Example_EmbeddingLogbook", "1.0.0",
+        "example-owner", "example-repo", "https://example.invalid/update",
+        api_class=FakeApi, prepare_database=lambda *args: startup.PreparedDatabase("ready", None, "test"),
+    )
+    monkeypatch.setattr(launcher, "app_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher.platform_win, "_acquire_single_instance", lambda name: True)
+    monkeypatch.setattr(launcher.platform_win, "_writable_check", lambda folder: True)
+    monkeypatch.setattr(launcher.platform_win, "_acquire_folder_lock", lambda folder: True)
+    monkeypatch.setattr(launcher.zip_restore_recovery, "recover", lambda *args: "extension_pending")
+    monkeypatch.setattr(launcher.zip_restore_recovery, "read_record", lambda folder: None)
+    monkeypatch.setattr(launcher.webview, "create_window", stop_before_the_window)
+
+    with pytest.raises(SystemExit):
+        launcher.run(description)
+
+    assert notices == [
+        "Your logbook was restored, but the extension's details will be retried next time it opens."
+    ]
+    assert any("couldn't be read" in message for message in logs)
+
+
 @pytest.mark.parametrize(
     ("opened_by_pro", "expected_message"),
     [

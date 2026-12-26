@@ -64,6 +64,13 @@ def _about_links(links, log):
         result.append({"label": label, "url": url})
     return result
 
+
+EXTENSION_PENDING_WARNING = (
+    "The restore finished, but the extension's details aren't finished yet. "
+    "The app will try again next time it opens."
+)
+
+
 class Api:
     """Bridge exposed to the UI. Methods return JSON-able dicts; the UI awaits."""
 
@@ -615,6 +622,7 @@ class Api:
             return {"ok": False, "error": "No backup is staged to restore."}
         staging = self._restore_staging
         self._restore_running = True
+        extension_pending = False
         try:
             with auto_backup.BACKUP_LOCK:
                 if os.path.exists(zip_restore_recovery.record_path(paths.app_dir())):
@@ -637,6 +645,7 @@ class Api:
                     self.close_conn()
                     protected = tuple(name for name in (before_name, self._restore_automatic_name) if name)
                     result = restore_service.restore_commit(staging, self._log, protected)
+                    extension_pending = bool(result.pop("extension_pending", False))
                     if result.get("recovery_required"):
                         platform_win._show_zip_restore_recovery_required_error(
                             paths.app_dir(), self._app_description.product_name if self._app_description else "Simple Firearm Logbook"
@@ -658,9 +667,15 @@ class Api:
                             completion = zip_restore_recovery.finish_extension_restore(
                                 paths.app_dir(), pending, restorer, self._log
                             )
-                            if completion == "extension_pending":
+                            extension_pending = completion == "extension_pending"
+                            if extension_pending:
                                 result["extension_pending"] = True
-                                result["extension_warning"] = "The restore finished but the extension's details were not put back yet."
+                                result["extension_warning"] = EXTENSION_PENDING_WARNING
+                        elif extension_pending:
+                            self._log("restore_commit: extension data is pending; the restore record couldn't be read")
+                            if auto_backup._extension_data_restorer:
+                                result["extension_pending"] = True
+                                result["extension_warning"] = EXTENSION_PENDING_WARNING
                     except Exception as e:
                         self._log(f"restore_commit: couldn't reopen the database ({describe_error(e)})")
                         if result.get("ok"):
@@ -668,8 +683,10 @@ class Api:
                     return result
         finally:
             # A failed restore leaves its staged copy behind, and a window
-            # closed mid-restore skipped discarding it, so it goes here.
-            restore_service.discard_staging(staging, self._log)
+            # closed mid-restore skipped discarding it, so it goes here. The
+            # next launch needs it while extension data is still pending.
+            if not extension_pending:
+                restore_service.discard_staging(staging, self._log)
             self._restore_staging = None
             self._restore_automatic_name = None
             self._restore_running = False
