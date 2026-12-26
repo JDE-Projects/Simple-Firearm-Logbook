@@ -1028,3 +1028,32 @@ def test_backup_saves_when_its_details_file_is_briefly_blocked(tmp_path, monkeyp
         assert auto_backup.check_backup_set(str(tmp_path), result.name, config.SCHEMA_VERSION).ok
     finally:
         conn.close()
+
+
+def test_new_file_repairs_damaged_copy_when_the_move_is_briefly_blocked(tmp_path, monkeypatch):
+    conn, photo, _ = _setup(tmp_path)
+    files = tmp_path / "backups" / "files"
+    files.mkdir(parents=True)
+    digest = auto_backup._hash_path(tmp_path / photo)
+    damaged = files / (digest + os.path.splitext(photo)[1].lower())
+    damaged.write_bytes(b"damaged")
+    original_replace = os.replace
+    attempts = []
+
+    def held_once(source, destination):
+        if os.path.basename(destination) == damaged.name:
+            attempts.append(source)
+            if len(attempts) == 1:
+                raise PermissionError(13, "file is held open", None, 5)
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", held_once)
+    try:
+        result = _save(conn, tmp_path)
+        assert result.ok
+        assert len(attempts) == 2
+        assert auto_backup._hash_path(damaged) == digest
+        assert auto_backup.check_backup_set(str(tmp_path), result.name, config.SCHEMA_VERSION).ok
+        assert not list(files.glob("*.tmp"))
+    finally:
+        conn.close()
