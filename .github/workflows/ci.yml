@@ -5,7 +5,7 @@ on:
     branches: [main]
 jobs:
   ci:
-    uses: JDE-Projects/Build-Tools/.github/workflows/ci-windows.yml@acc705675506abbcebfba4f465237266a5b135c7 # Build-Tools main (ruff, import check, pytest, runtime lock check, license notices check)
+    uses: JDE-Projects/Build-Tools/.github/workflows/ci-windows.yml@c2f7f24c45f6228ff7149d8b44578626ba874d3d # Build-Tools main (ruff, import check, pytest, runtime lock check, license notices check)
     permissions:
       contents: read
     with:
