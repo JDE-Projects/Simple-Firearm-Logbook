@@ -293,7 +293,9 @@ def _finish_pending_extension_restore(api, folder):
     """Replay extension restore bytes only after the live database is open."""
     pending = zip_restore_recovery.read_record(folder)
     if pending is None:
-        return "stopped"
+        # Launch recovery just read this record, so it is blocked, not gone.
+        api._log("Restore extension data is pending; the restore record couldn't be read")
+        return "extension_pending"
     restorer = auto_backup.restore_extension_data if auto_backup._extension_data_restorer else None
     return zip_restore_recovery.finish_extension_restore(folder, pending, restorer, api._log)
 

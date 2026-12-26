@@ -336,3 +336,10 @@ def test_unrecorded_staging_removed_but_link_left(tmp_path):
 def test_invalid_or_unreadable_record_stops(tmp_path, contents):
     (tmp_path / recovery.RECORD_FILENAME).write_bytes(contents)
     assert recovery.recover(str(tmp_path), lambda _: None) == "stopped"
+
+
+def test_record_with_a_list_as_its_stage_counts_as_unreadable(tmp_path):
+    _, _, record = _tree(tmp_path)
+    recovery.write_record(str(tmp_path), {**record, "stage": []})
+    assert recovery.read_record(str(tmp_path)) is None
+    assert recovery.recover(str(tmp_path), lambda _: None) == "stopped"

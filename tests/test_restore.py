@@ -23,6 +23,7 @@ import pytest
 import sfl.services.restore as restore_mod
 import simple_firearm_logbook as app
 from sfl import config, db, paths, platform_win, storage
+from sfl.api import EXTENSION_PENDING_WARNING
 from sfl.services.backup import _write_backup_zip
 from sfl.services import auto_backup, zip_restore_recovery
 from sfl.services.restore import inspect_backup, restore_commit
@@ -1760,7 +1761,7 @@ def test_unsaved_extension_completion_reports_pending_with_the_database_open(tmp
 
         assert result["ok"] is True
         assert result["extension_pending"] is True
-        assert "extension" in result["extension_warning"]
+        assert result["extension_warning"] == EXTENSION_PENDING_WARNING
         assert api._conn.execute("SELECT make FROM firearms").fetchone()[0] == "new"
         assert staging.is_dir()
         # The next launch applies the same bytes again and finishes.
@@ -1770,6 +1771,57 @@ def test_unsaved_extension_completion_reports_pending_with_the_database_open(tmp
             str(tmp_path), record, auto_backup.restore_extension_data, lambda _: None) == "cleaned"
         assert calls == [(b"extension", record["restore_id"])] * 2
         assert not staging.exists()
+    finally:
+        auto_backup.set_extension_data_restorer(None)
+        api.close_conn()
+
+
+def test_unreadable_record_after_a_restore_reports_the_extension_as_pending(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    _make_file(staging / restore_mod.EXTENSION_DATA_FILENAME, b"extension")
+    api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
+    api._restore_staging = str(staging)
+    calls = []
+    auto_backup.set_extension_data_restorer(lambda data, restore_id: calls.append(data))
+    try:
+        with monkeypatch.context() as blocked:
+            blocked.setattr(zip_restore_recovery, "read_record", lambda folder: None)
+            # Even the check that the record exists fails, so nothing but the
+            # restore's own result says the staged data is still needed.
+            blocked.setattr(restore_mod.os.path, "lexists", lambda path: False)
+            result = api.restore_commit()
+
+        assert result["ok"] is True
+        assert result["extension_pending"] is True
+        assert result["extension_warning"] == EXTENSION_PENDING_WARNING
+        assert calls == []
+        assert staging.is_dir()
+        record = zip_restore_recovery.read_record(str(tmp_path))
+        assert zip_restore_recovery.recover(str(tmp_path), lambda _: None) == "extension_pending"
+        assert zip_restore_recovery.finish_extension_restore(
+            str(tmp_path), record, auto_backup.restore_extension_data, lambda _: None) == "cleaned"
+        assert calls == [b"extension"]
+        assert not staging.exists()
+    finally:
+        auto_backup.set_extension_data_restorer(None)
+        api.close_conn()
+
+
+def test_finished_extension_restore_reports_nothing_pending(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    _make_file(staging / restore_mod.EXTENSION_DATA_FILENAME, b"extension")
+    api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
+    api._restore_staging = str(staging)
+    auto_backup.set_extension_data_restorer(lambda data, restore_id: None)
+    try:
+        result = api.restore_commit()
+        assert result["ok"] is True
+        assert "extension_pending" not in result
+        assert "extension_warning" not in result
+        assert not staging.exists()
+        assert not os.path.exists(zip_restore_recovery.record_path(str(tmp_path)))
     finally:
         auto_backup.set_extension_data_restorer(None)
         api.close_conn()
