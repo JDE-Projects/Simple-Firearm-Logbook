@@ -53,7 +53,7 @@ first time: More info > Run anyway.
 
 Simple Firearm Logbook doesn't update itself. **Help > Check for updates** tells you when a newer release is out; when the startup check finds one, an **Update available** label appears beside the menus. Get the new version from the [Releases](../../releases) page the same way you first installed it.
 
-- **Installer:** download the new `SimpleFirearmLogbook-vX.Y.Z-setup.exe` and run it. It installs over your current copy and keeps your logbook database, photos, and documents.
+- **Installer:** download the new `SimpleFirearmLogbook-vX.Y.Z-setup.exe` and run it. It installs over your current copy and keeps your logbook database, photos, documents, and automatic backups.
 - **Portable .zip:** download and extract the new `SimpleFirearmLogbook-vX.Y.Z.zip`. To keep your logbook database, photos, and documents, copy `simple_firearm_logbook.db`, the `photos\` folder, the `attachments\` folder, and the `.pref` file from the old folder into the new one. Also copy the `backups\` folder to keep your automatic backups available to **Restore**. If you leave it behind, the app starts a new set and the old backups stay in the old folder.
 - **WinGet:** run `winget upgrade --exact --id JDEProjects.SimpleFirearmLogbook`. It runs the installer over your current copy, same as above. The WinGet listing can trail a new release by a few days while Microsoft reviews it.
 
