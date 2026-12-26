@@ -1701,3 +1701,38 @@ def test_1c_22_existing_restore_record_stops_commit_before_backup(tmp_path, monk
     assert zip_restore_recovery.read_record(str(tmp_path)) == record
     assert not (tmp_path / "backups").exists()
     assert logs == [f"restore_commit: {expected}"]
+
+
+def test_failed_restore_with_unreadable_record_keeps_what_recovery_needs(tmp_path, monkeypatch):
+    staging = _crash_restore_tree(tmp_path, monkeypatch)
+    api = app.Api()
+    _allow_before_restore_backup(api, monkeypatch)
+    api._restore_staging = str(staging)
+    api._window = None
+    messages = []
+    api._log = messages.append
+    monkeypatch.setattr(platform_win, "_show_zip_restore_recovery_required_error", lambda *args: None)
+    record_file = zip_restore_recovery.record_path(str(tmp_path))
+    original_replace = os.replace
+
+    def fail_photos_move_in(source, destination, *args, **kwargs):
+        if str(source) == str(staging / config.PHOTOS_DIRNAME):
+            raise OSError("simulated move-in failure")
+        return original_replace(source, destination, *args, **kwargs)
+
+    def record_read_blocked(path, mode="r", **kwargs):
+        if str(path) == record_file and mode == "r":
+            raise PermissionError(13, "file is held open", None, 32)
+        return open(path, mode, **kwargs)
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(os, "replace", fail_photos_move_in)
+        blocked.setattr(zip_restore_recovery, "open", record_read_blocked, raising=False)
+        result = api.restore_commit()
+
+    assert result["recovery_required"] is True
+    assert staging.is_dir()
+    assert any("kept the working folder" in message for message in messages)
+    assert zip_restore_recovery.recover(str(tmp_path), lambda _: None) == "undone"
+    assert _crash_restore_contents(tmp_path) == ("old", b"old-photo", b"old-document")
+    assert not staging.exists()

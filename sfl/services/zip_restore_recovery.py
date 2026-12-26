@@ -83,11 +83,6 @@ def read_record(folder):
     return record if _valid_record(record) else None
 
 
-def record_names(folder):
-    record = read_record(folder)
-    return {record["staging_name"], record["aside_name"]} if record else set()
-
-
 def make_record(folder, staging_dir):
     staging_name = os.path.basename(staging_dir)
     token = staging_name.rsplit("-", 1)[1]
