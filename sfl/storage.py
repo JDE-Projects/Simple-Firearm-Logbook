@@ -6,6 +6,8 @@ import shutil
 import sqlite3
 import tempfile
 
+from sfl.file_moves import replace_with_retry
+
 
 def _fsync_file(path) -> None:
     with open(path, "rb+") as file:
@@ -51,7 +53,7 @@ class Storage:
         try:
             with os.fdopen(fd, "wb") as file:
                 file.write(data)
-            os.replace(temporary_path, full_path)
+            replace_with_retry(temporary_path, full_path)
         except Exception:
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)
@@ -67,8 +69,10 @@ class Storage:
         return os.path.getsize(target_full_path)
 
     def export_file(self, full_path, dest_path) -> None:
-        """Copy stored plain content to a user-chosen destination."""
+        """Copy stored plain content to a user-chosen destination, dated now
+        so it sorts as a new file in the user's folder."""
         shutil.copy2(full_path, dest_path)
+        os.utime(dest_path)
 
     def open_external(self, full_path) -> None:
         """Open stored content in the Windows default viewer."""

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from sfl import config, paths, prefs, storage
 from sfl.db import connection_lock
 from sfl.debug_log import describe_error
+from sfl.file_moves import replace_with_retry
 from sfl.services import launch_backup, zip_restore_recovery
 
 BACKUP_LOCK = threading.RLock()
@@ -359,7 +360,7 @@ def _save_deep_progress(folder, queue, visited):
         json.dump({"format": 1, "queue": queue, "visited": visited}, writer, sort_keys=True)
         writer.flush()
         os.fsync(writer.fileno())
-    os.replace(temporary, _progress_path(folder))
+    replace_with_retry(temporary, _progress_path(folder))
 
 
 def _deep_hash(path, cancel):
@@ -723,7 +724,7 @@ def _copy_object(source, destination, expected_hash):
         os.fsync(writer.fileno())
     if _hash_path(temporary) != expected_hash:
         raise ValueError("stored-file hash verification failed")
-    os.replace(temporary, destination)
+    replace_with_retry(temporary, destination)
 
 
 def _verify_or_repair_object(destination, expected_hash, source, checked_objects, log):
@@ -782,7 +783,7 @@ def _store_new_object(source, files_folder, extension, expected_size, expected_m
         destination = os.path.join(files_folder, object_name)
         if os.path.exists(destination):
             if _hash_path(destination) != expected_hash:
-                os.replace(temporary, destination)
+                replace_with_retry(temporary, destination)
                 if checked_objects is not None:
                     checked_objects[object_name] = True
                 if log is not None:
@@ -792,7 +793,7 @@ def _store_new_object(source, files_folder, extension, expected_size, expected_m
                     checked_objects[object_name] = True
                 os.remove(temporary)
         else:
-            os.replace(temporary, destination)
+            replace_with_retry(temporary, destination)
         return object_name
     except BaseException:
         # Leftover cleanup removes it on the next run if this delete fails.
@@ -896,7 +897,7 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
                 checked = launch_backup.check_backup_connection(records_conn, schema_version)
             if not checked.ok:
                 raise ValueError(checked.detail)
-            os.replace(temporary, target)
+            replace_with_retry(temporary, target)
             details = {
                 "counts": counts,
                 "missing": missing, "extension_data": extension_data,
@@ -916,7 +917,7 @@ def create_backup(conn, data_folder, schema_version, log, kind="automatic", forc
             }
             temporary_list = os.path.join(folder, _list_name(name) + ".tmp")
             _write_list(temporary_list, payload)
-            os.replace(temporary_list, os.path.join(folder, _list_name(name)))
+            replace_with_retry(temporary_list, os.path.join(folder, _list_name(name)))
             verified = quick_check(data_folder, name, schema_version, log, check_records=False)
             if verified.status != "good":
                 detail = f"Automatic backup verification failed ({verified.detail})"

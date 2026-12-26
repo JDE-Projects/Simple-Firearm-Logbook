@@ -679,3 +679,60 @@ def test_notice_without_readable_backup_date(stamp):
     assert "restored from an automatic backup.\n\nChanges made after that backup were lost." in notice
     assert stamp not in notice
     assert os.path.join("folder", record["kept_name"]) in notice
+
+
+def _block_first_try_of_each_move(monkeypatch, always_blocked=lambda source: False):
+    """Refuse every move once, as a scanner holding the file would, without real waits."""
+    original_replace = os.replace
+    original_retry = launch_restore.replace_with_retry
+    blocked = []
+    waiting = set()
+
+    def replace(source, destination):
+        move = (str(source), str(destination))
+        if always_blocked(os.path.basename(source)) or move not in waiting:
+            waiting.add(move)
+            blocked.append(os.path.basename(source))
+            raise PermissionError(13, "file is held open", None, 5)
+        waiting.discard(move)
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(launch_restore, "replace_with_retry",
+                        lambda source, destination: original_retry(source, destination, sleep=lambda _: None))
+    monkeypatch.setattr(launch_restore.os, "replace", replace)
+    return blocked
+
+
+def test_restore_succeeds_when_every_move_is_briefly_blocked(tmp_path, monkeypatch):
+    live, original = _damaged_with_backup(tmp_path)
+    live.with_name(live.name + "-journal").write_bytes(b"journal")
+    blocked = _block_first_try_of_each_move(monkeypatch)
+
+    result = launch_restore.restore_damaged(FakeApi(), str(live), config.SCHEMA_VERSION)
+
+    assert result.outcome == "ready"
+    assert result.conn.execute("SELECT log_number FROM firearms").fetchone()[0] == "backup"
+    result.conn.close()
+    kept = next(tmp_path.glob("simple_firearm_logbook.damaged-*.db"))
+    assert kept.read_bytes() == original
+    assert kept.with_name(kept.name + "-journal").read_bytes() == b"journal"
+    assert json.loads(_record(live).read_text(encoding="utf-8"))["stage"] == "swapped"
+    # Prepared record, kept copy, journal, swap, swapped record.
+    assert len(blocked) == 5
+
+
+def test_restore_undoes_itself_when_the_swap_stays_blocked(tmp_path, monkeypatch):
+    live, original = _damaged_with_backup(tmp_path)
+    journal = live.with_name(live.name + "-journal")
+    journal.write_bytes(b"journal")
+    blocked = _block_first_try_of_each_move(
+        monkeypatch, always_blocked=lambda name: name.startswith(".sfl_launch_restore_stage-"))
+
+    result = launch_restore.restore_damaged(FakeApi(), str(live), config.SCHEMA_VERSION)
+
+    assert result.outcome == "restore_failed"
+    assert live.read_bytes() == original
+    assert journal.read_bytes() == b"journal"
+    assert not _record(live).exists()
+    assert sum(name.startswith(".sfl_launch_restore_stage-") for name in blocked) == 7
+    assert any(name.endswith(".db-journal") and ".damaged-" in name for name in blocked)

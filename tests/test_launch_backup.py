@@ -339,3 +339,27 @@ def test_schema_would_change_for_each_trigger_and_not_for_prepared_database(tmp_
     conn.execute("ALTER TABLE firearms DROP COLUMN nfa_stamp_date")
     assert db.schema_would_change(conn, config.SCHEMA_VERSION) is True
     conn.close()
+
+
+def test_backup_saves_when_its_move_is_briefly_blocked(tmp_path, monkeypatch):
+    path = tmp_path / config.DB_FILENAME
+    _prepared(path)
+    original_replace = launch_backup.os.replace
+    attempts = []
+
+    def held_once(source, destination):
+        attempts.append(source)
+        if len(attempts) == 1:
+            raise PermissionError(13, "file is held open", None, 5)
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(launch_backup.os, "replace", held_once)
+    conn = sqlite3.connect(path)
+    try:
+        result = launch_backup.create_launch_backup(conn, str(path), config.SCHEMA_VERSION)
+    finally:
+        conn.close()
+
+    assert result.ok is True
+    assert len(attempts) == 2
+    assert len(_backup_names(path)) == 1

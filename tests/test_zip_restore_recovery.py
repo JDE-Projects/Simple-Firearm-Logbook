@@ -128,6 +128,50 @@ def test_replace_with_retry_does_not_retry_other_errors(tmp_path, monkeypatch, e
     assert sleeps == []
 
 
+def _retry_without_wait(monkeypatch):
+    original_retry = recovery.replace_with_retry
+    monkeypatch.setattr(recovery, "replace_with_retry",
+                        lambda src, dst: original_retry(src, dst, sleep=lambda _: None))
+
+
+def test_write_record_retries_when_access_is_briefly_denied(tmp_path, monkeypatch):
+    _, _, record = _tree(tmp_path)
+    recovery.write_record(str(tmp_path), record)
+    original_replace = recovery.os.replace
+    attempts = 0
+
+    def held_once(src, dst):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _permission_error(5)
+        return original_replace(src, dst)
+
+    _retry_without_wait(monkeypatch)
+    monkeypatch.setattr(recovery.os, "replace", held_once)
+
+    recovery.write_record(str(tmp_path), {**record, "stage": "swapped"})
+
+    assert attempts == 2
+    assert recovery.read_record(str(tmp_path)) == {**record, "stage": "swapped"}
+
+
+def test_write_record_raises_and_keeps_old_record_when_access_stays_denied(tmp_path, monkeypatch):
+    _, _, record = _tree(tmp_path)
+    recovery.write_record(str(tmp_path), record)
+
+    def always_held(src, dst):
+        raise _permission_error(5)
+
+    _retry_without_wait(monkeypatch)
+    monkeypatch.setattr(recovery.os, "replace", always_held)
+
+    with pytest.raises(PermissionError):
+        recovery.write_record(str(tmp_path), {**record, "stage": "swapped"})
+
+    assert recovery.read_record(str(tmp_path)) == record
+
+
 def test_undo_uses_staged_flag_not_staging_path(tmp_path):
     stage, aside, record = _tree(tmp_path)
     _forward(tmp_path, record)

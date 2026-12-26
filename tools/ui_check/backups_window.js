@@ -44,6 +44,33 @@ export default async function backupsWindow(helpers) {
   check("T5 the live backups slot makes room for a 20 px marker",
     seam.registered && seam.withMarker >= seam.withSlot + 19.5, JSON.stringify(seam));
 
+  // A tall marker stands in for extension content that outgrows the window.
+  const tallFit = (panelId, scrollerId, slotId, closeId) => evaluate(`(() => {
+    const marker = document.createElement('div');
+    marker.style.height = '3000px';
+    document.getElementById('${slotId}').appendChild(marker);
+    const scroller = document.getElementById('${scrollerId}');
+    scroller.scrollTop = scroller.scrollHeight;
+    const modal = document.querySelector('#backupsModalScrim .modal').getBoundingClientRect();
+    const close = document.getElementById('${closeId}').getBoundingClientRect();
+    const tabs = document.getElementById('backupsTabs');
+    const result = {
+      panelShown: document.getElementById('${panelId}').getBoundingClientRect().height > 0,
+      modalTop: modal.top, modalBottom: modal.bottom, windowHeight: window.innerHeight,
+      closeHeight: close.height, closeBottom: close.bottom, scrolled: scroller.scrollTop,
+      markerBottom: marker.getBoundingClientRect().bottom, scrollerBottom: scroller.getBoundingClientRect().bottom,
+      tabsCut: tabs.scrollHeight - tabs.clientHeight,
+    };
+    marker.remove();
+    scroller.scrollTop = 0;
+    return result;
+  })()`);
+  const fits = r => r.panelShown && r.modalTop >= 0 && r.modalBottom <= r.windowHeight
+    && r.closeHeight > 0 && r.closeBottom <= r.modalBottom && r.scrolled > 0
+    && r.markerBottom <= r.scrollerBottom + 1 && r.tabsCut <= 0;
+  const tallBackup = await tallFit("backupsBackupPanel", "backupsDetails", "backupsSlot", "backupsCloseBtn");
+  check("a tall Backup tab scrolls its sections and keeps Close inside the window", fits(tallBackup), JSON.stringify(tallBackup));
+
   await click("#backupsDeleteBtn");
   check("the tab row hides during the delete question",
     await evaluate("document.getElementById('backupsTabs').style.display === 'none'"), "");
@@ -69,6 +96,10 @@ export default async function backupsWindow(helpers) {
   await evaluate("document.getElementById('backupsBackupTab').focus(); document.getElementById('backupsBackupTab').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true})); true");
   const arrowRight = await waitFor("document.getElementById('backupsRestorePanel').style.display === ''", 5000).then(() => true, () => false);
   check("ArrowRight on the Backup tab opens the Restore tab", arrowRight, "");
+  await evaluate("document.getElementById('restorePreviewStep').style.display = ''; true");
+  const tallRestore = await tallFit("backupsRestorePanel", "restorePreviewStep", "restoreSlot", "restoreCancelBtn");
+  await evaluate("document.getElementById('restorePreviewStep').style.display = 'none'; true");
+  check("a tall restore preview scrolls and keeps its buttons inside the window", fits(tallRestore), JSON.stringify(tallRestore));
   await evaluate("document.getElementById('backupsRestoreBtn').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true, cancelable:true})); true");
   const arrowLeft = await waitFor("document.getElementById('backupsBackupPanel').style.display === ''", 5000).then(() => true, () => false);
   check("ArrowLeft on the Restore tab returns to the Backup tab", arrowLeft, "");
