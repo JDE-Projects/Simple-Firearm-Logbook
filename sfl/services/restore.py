@@ -462,10 +462,16 @@ def _sqlite_opens_cleanly(db_path, log, context):
 def discard_staging(staging_dir, log):
     """Deletes a staged backup that is no longer needed: a cancelled
     preview, or a restore that finished or failed. A folder still named
-    in a zip-restore record is left for launch recovery. A failure is
-    logged, and launch removes the unrecorded folder on a later start."""
+    in a zip-restore record is left for launch recovery, and so is any
+    folder while a record exists but can't be read, since it may be named
+    there. A failure is logged, and launch removes the unrecorded folder on
+    a later start."""
     base = os.path.dirname(staging_dir)
-    if os.path.basename(staging_dir) in zip_restore_recovery.record_names(base):
+    record = zip_restore_recovery.read_record(base)
+    if record is None and os.path.lexists(zip_restore_recovery.record_path(base)):
+        log("restore: kept the working folder because the restore record couldn't be read")
+        return
+    if record and os.path.basename(staging_dir) in {record["staging_name"], record["aside_name"]}:
         return
     _cleanup_path(staging_dir, log)
 

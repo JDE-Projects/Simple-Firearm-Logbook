@@ -409,6 +409,8 @@ def save_photo_copy(conn, window, log, photo_id):
             return {"ok": True, "cancelled": True}
         if ext and not os.path.splitext(path)[1]:
             path += ext
+        if paths.is_stored_file(path):
+            return {"ok": False, "error": paths.STORED_FILE_ERROR}
         with replace_when_complete(path, log) as temporary:
             storage.current().export_file(full, temporary)
         log(f"Saved a copy of photo {photo_id}")

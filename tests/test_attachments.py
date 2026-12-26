@@ -518,3 +518,25 @@ def test_save_attachment_copy_failure_keeps_previous_file(tmp_path, monkeypatch)
         assert os.listdir(target.parent) == ["receipt.pdf"]
     finally:
         api.close_conn()
+
+
+def test_save_attachment_copy_refuses_the_apps_own_stored_file(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    try:
+        fid = api.create_firearm("Glock", "19")["firearm_id"]
+        src = _make_file(tmp_path / "src" / "receipt.pdf", b"original-bytes")
+        added = api.add_attachments(fid, [src])["attachments"][0]
+        stored = tmp_path / added["filename"]
+        os.utime(stored, (1_000_000_000, 1_000_000_000))
+
+        class _StubWindow:
+            def create_file_dialog(self, *args, **kwargs):
+                return str(stored)
+
+        api._window = _StubWindow()
+
+        assert api.save_attachment_copy(added["id"]) == {"ok": False, "error": paths.STORED_FILE_ERROR}
+        assert stored.read_bytes() == b"original-bytes"
+        assert stored.stat().st_mtime == 1_000_000_000
+    finally:
+        api.close_conn()

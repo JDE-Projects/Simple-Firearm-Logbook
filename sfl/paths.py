@@ -4,7 +4,9 @@ attachments (guards against path traversal)."""
 import os
 import sys
 
-from sfl.config import ATTACHMENT_LABEL_MAX
+from sfl.config import ATTACHMENT_LABEL_MAX, ATTACHMENTS_DIRNAME, PHOTOS_DIRNAME
+
+STORED_FILE_ERROR = "That file belongs to the app. Choose a different folder or file name."
 
 _INVALID_FILENAME_CHARS = '<>:"/\\|?*'
 
@@ -74,6 +76,23 @@ def _safe_attachment_path(filename: str):
     anything that would resolve outside the app folder (path traversal).
     Mirrors _safe_photo_path."""
     return _safe_resolve_path(app_dir(), filename)
+
+
+def is_stored_file(path: str) -> bool:
+    """True when path is an existing file anywhere inside the app's own photos
+    or attachments folder, however the path to it is written."""
+    if not os.path.isfile(path):
+        return False
+    folders = [os.path.join(app_dir(), name) for name in (PHOTOS_DIRNAME, ATTACHMENTS_DIRNAME)]
+    folders = [folder for folder in folders if os.path.isdir(folder)]
+    parent = os.path.dirname(os.path.realpath(path))
+    while True:
+        if any(os.path.samefile(parent, folder) for folder in folders):
+            return True
+        above = os.path.dirname(parent)
+        if above == parent:
+            return False
+        parent = above
 
 
 def _pref_path() -> str:
